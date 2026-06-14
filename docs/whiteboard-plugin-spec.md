@@ -277,7 +277,7 @@ This model keeps reusable notes clean while still allowing a card to have a stab
 ```yaml
 ---
 whiteboard: true
-whiteboard_version: 1
+whiteboard_version: 2
 grid:
   size: 24
   snap: true
@@ -298,20 +298,20 @@ The plugin maintains an index section with ordinary wikilinks.
 
 ## Cards
 
-- [[Main question]]
-- [[Source notes]]
-- [[Concept A]]
-- [[Concept B]]
-- [[Literature Review/Literature Review.whiteboard|Literature Review]]
+- [[Main question]] ^wb-card-main-question-a1b2c3
+- [[Source notes]] ^wb-card-source-notes-b2c3d4
+- [[Concept A]] ^wb-card-concept-a-c3d4e5
+- [[Concept B]] ^wb-card-concept-b-d4e5f6
+- [[Literature Review/Literature Review.whiteboard|Literature Review]] ^wb-card-literature-review-e5f6g7
 
 ## Connections
 
-- [[Main question]]: expands into [[Concept A]]
-- [[Concept A]]: contrasts with [[Concept B]]
-- [[Source notes]]: supports [[Main question]]
+- [[Main question]]: expands into [[Concept A]] ^edge-main-concept-a
+- [[Concept A]]: contrasts with [[Concept B]] ^edge-concept-a-b
+- [[Source notes]]: supports [[Main question]] ^edge-source-main
 ```
 
-These links are intentionally outside code blocks and comments so Obsidian can index them.
+These links are intentionally outside code blocks and comments so Obsidian can index them. The wikilink is the canonical card path, and the block ID is the canonical card identity. This lets Obsidian update links on file rename while the plugin preserves layout by stable card ID.
 
 ### 5.3 Machine-readable layout block
 
@@ -320,12 +320,10 @@ The plugin stores layout in an Obsidian comment block near the bottom of the fil
 ```markdown
 %% whiteboard-layout
 {
-  "version": 1,
+  "version": 2,
   "cards": [
     {
-      "id": "card-main-question",
-      "type": "note",
-      "path": "Main question.md",
+      "id": "wb-card-main-question-a1b2c3",
       "x": 0,
       "y": 0,
       "width": 360,
@@ -337,8 +335,8 @@ The plugin stores layout in an Obsidian comment block near the bottom of the fil
   "edges": [
     {
       "id": "edge-main-concept-a",
-      "from": "card-main-question",
-      "to": "card-concept-a",
+      "from": "wb-card-main-question-a1b2c3",
+      "to": "wb-card-concept-a-c3d4e5",
       "label": "expands into",
       "style": "solid",
       "directed": true
@@ -357,7 +355,7 @@ Rationale:
 
 - Frontmatter stays small and user-friendly.
 - The card and connection lists keep Obsidian graph behavior natural.
-- The JSON block preserves precise coordinates and style.
+- The JSON block preserves precise coordinates and style, keyed by card ID. It does not repeat note paths.
 - If the JSON block is missing or invalid, the plugin can reconstruct a board from the `## Cards` and `## Connections` sections.
 
 ### 5.4 Persistence rule
@@ -387,7 +385,7 @@ Preferred storage:
 
 ```ts
 interface WhiteboardModel {
-  version: 1;
+  version: 2;
   filePath: string;
   folderPath: string;
   cards: WhiteboardCard[];
@@ -406,7 +404,7 @@ interface WhiteboardCard {
   /** Stable id for this appearance of the card on this board. */
   id: string;
   type: "note" | "whiteboard" | "text" | "media";
-  /** Backing note, media, or sub-whiteboard path. */
+  /** Resolved from the canonical wikilink in the Cards section. */
   path?: string;
   /** Optional title override for non-note card types. Note card titles come from the first H1. */
   title?: string;
@@ -587,6 +585,12 @@ File creation rules:
 - New notes are created beside the active whiteboard.
 - If the active whiteboard is a sub-whiteboard, notes are created inside that subfolder.
 - If a template is configured, apply it before focusing the editor.
+
+Existing note flow:
+
+- Drag an existing Markdown note from Obsidian onto the whiteboard to add it as a card at the drop position.
+- Dropping multiple notes places them near the same drop point with grid-spaced offsets.
+- Dropping a note already on the board selects the existing card instead of creating a duplicate.
 
 ### 7.6 Create sub-whiteboard
 

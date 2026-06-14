@@ -90,8 +90,8 @@ export function makeCardId(path: string, existingIds: Set<string>): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 48) || "card";
-  const base = `card-${slug}-${smallHash(path)}`;
+    .slice(0, 40) || "card";
+  const base = `wb-card-${slug}-${smallHash(path)}`;
   let id = base;
   let index = 2;
   while (existingIds.has(id)) {
@@ -161,4 +161,3 @@ function smallHash(input: string): string {
   }
   return (hash >>> 0).toString(36);
 }
-

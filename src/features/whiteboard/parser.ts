@@ -28,6 +28,7 @@ const LAYOUT_BLOCK_RE = /%%\s*whiteboard-layout\s*([\s\S]*?)%%/m;
 
 interface MarkdownCardLink {
   path: string;
+  id?: string;
   alias?: string;
 }
 
@@ -39,16 +40,18 @@ interface MarkdownConnection {
 
 interface LayoutPayload {
   version?: number;
-  cards?: WhiteboardCard[];
+  cards?: LayoutCardState[];
   edges?: WhiteboardEdge[];
   viewport?: ViewportState;
 }
+
+type LayoutCardState = Partial<WhiteboardCard> & { id: string };
 
 export function createEmptyWhiteboardContent(filePath: string, settings: WhiteboardPluginSettings): string {
   const folderPath = parentPath(filePath);
   const title = whiteboardTitleFromPath(filePath);
   const model: WhiteboardModel = {
-    version: 1,
+    version: 2,
     filePath,
     folderPath,
     title,
@@ -77,7 +80,7 @@ export function parseWhiteboard(content: string, filePath: string, globalSetting
   const edges = reconcileEdges(markdownConnections, layoutEdges, cards);
 
   return {
-    version: 1,
+    version: 2,
     filePath,
     folderPath,
     title,
@@ -103,6 +106,26 @@ export function serializeWhiteboard(existingContent: string, model: WhiteboardMo
 
   const frontmatter = stringifyYaml(boardSettingsToFrontmatter(model.settings)).trimEnd();
   return `---\n${frontmatter}\n---\n${body}`;
+}
+
+export function syncModelLinksFromWhiteboardMarkdown(existingContent: string, model: WhiteboardModel): boolean {
+  const split = splitFrontmatter(existingContent);
+  const bodyWithoutLayout = removeLayoutBlock(split.body);
+  const markdownCards = parseCardsSection(bodyWithoutLayout, model.folderPath);
+  if (markdownCards === null) {
+    return false;
+  }
+
+  const before = modelLinkFingerprint(model);
+  model.cards = reconcileCards(markdownCards, model.cards, model.settings);
+  const cardIds = new Set(model.cards.map((card) => card.id));
+  model.edges = model.edges.filter((edge) => cardIds.has(edge.from) && cardIds.has(edge.to));
+
+  const markdownConnections = parseConnectionsSection(bodyWithoutLayout, model.folderPath);
+  if (markdownConnections !== null) {
+    model.edges = reconcileEdges(markdownConnections, model.edges, model.cards);
+  }
+  return before !== modelLinkFingerprint(model);
 }
 
 export function defaultBoardSettings(settings: WhiteboardPluginSettings): BoardSettings {
@@ -138,7 +161,7 @@ function boardSettingsFromFrontmatter(frontmatter: Record<string, unknown>, glob
 function boardSettingsToFrontmatter(settings: BoardSettings): Record<string, unknown> {
   return {
     whiteboard: true,
-    whiteboard_version: 1,
+    whiteboard_version: 2,
     grid: {
       size: settings.gridSize,
       snap: settings.gridSnap,
@@ -172,19 +195,23 @@ function removeLayoutBlock(body: string): string {
   return body.replace(LAYOUT_BLOCK_RE, "").trimEnd();
 }
 
-function parseCardsSection(body: string, folderPath: string): MarkdownCardLink[] {
+function parseCardsSection(body: string, folderPath: string): MarkdownCardLink[] | null {
   const section = extractSection(body, "Cards");
-  if (!section) {
-    return [];
+  if (section === null) {
+    return null;
   }
 
   const links: MarkdownCardLink[] = [];
   const linkRe = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
+  const blockIdRe = /\^(wb-card-[A-Za-z0-9_-]+)/;
   for (const line of section.split("\n")) {
+    const cardId = blockIdRe.exec(line)?.[1];
+    linkRe.lastIndex = 0;
     let match = linkRe.exec(line);
     while (match) {
       links.push({
         path: resolveWikiTarget(match[1], folderPath),
+        id: cardId,
         alias: match[2]
       });
       match = linkRe.exec(line);
@@ -193,10 +220,10 @@ function parseCardsSection(body: string, folderPath: string): MarkdownCardLink[]
   return links;
 }
 
-function parseConnectionsSection(body: string, folderPath: string): MarkdownConnection[] {
+function parseConnectionsSection(body: string, folderPath: string): MarkdownConnection[] | null {
   const section = extractSection(body, "Connections");
-  if (!section) {
-    return [];
+  if (section === null) {
+    return null;
   }
 
   const connections: MarkdownConnection[] = [];
@@ -217,51 +244,51 @@ function parseConnectionsSection(body: string, folderPath: string): MarkdownConn
   return connections;
 }
 
-function reconcileCards(markdownCards: MarkdownCardLink[], layoutCards: WhiteboardCard[], settings: BoardSettings): WhiteboardCard[] {
-  const existingIds = new Set<string>();
-  const byPath = new Map<string, WhiteboardCard>();
+function reconcileCards(markdownCards: MarkdownCardLink[] | null, layoutCards: LayoutCardState[], settings: BoardSettings): WhiteboardCard[] {
+  const reservedIds = new Set<string>();
+  const emittedIds = new Set<string>();
+  const byId = new Map<string, LayoutCardState>();
+  const legacyByPath = new Map<string, LayoutCardState>();
   for (const card of layoutCards) {
-    if (!card.path) {
-      continue;
+    reservedIds.add(card.id);
+    byId.set(card.id, card);
+    if (card.path) {
+      legacyByPath.set(card.path, card);
     }
-    const id = card.id || makeCardId(card.path, existingIds);
-    existingIds.add(id);
-    byPath.set(card.path, {
-      ...card,
-      id,
-      type: card.type ?? (card.path.endsWith(".whiteboard.md") ? "whiteboard" : "note")
-    });
   }
 
-  const sourceCards = markdownCards.length > 0 ? markdownCards : layoutCards.map((card) => ({ path: card.path ?? "", alias: card.title }));
+  const sourceCards: MarkdownCardLink[] =
+    markdownCards ?? layoutCards.map((card) => ({ id: card.id, path: card.path ?? "", alias: card.title }));
   const cards: WhiteboardCard[] = [];
 
   for (const [index, link] of sourceCards.entries()) {
     if (!link.path) {
       continue;
     }
-    const existing = byPath.get(link.path);
-    if (existing) {
-      cards.push(existing);
-      continue;
+    const existing = (link.id ? byId.get(link.id) : undefined) ?? legacyByPath.get(link.path);
+    let id = link.id ?? existing?.id;
+    if (!id || emittedIds.has(id)) {
+      id = makeCardId(link.path, new Set([...reservedIds, ...emittedIds]));
     }
+    emittedIds.add(id);
 
     const position = defaultCardPosition(index, settings);
     cards.push({
-      id: makeCardId(link.path, existingIds),
+      ...existing,
+      id,
       type: link.path.endsWith(".whiteboard.md") ? "whiteboard" : "note",
       path: link.path,
       title: link.alias,
-      x: position.x,
-      y: position.y,
-      z: index + 1
+      x: numberValue(existing?.x, position.x),
+      y: numberValue(existing?.y, position.y),
+      z: numberValue(existing?.z, index + 1)
     });
   }
 
   return cards;
 }
 
-function reconcileEdges(markdownConnections: MarkdownConnection[], layoutEdges: WhiteboardEdge[], cards: WhiteboardCard[]): WhiteboardEdge[] {
+function reconcileEdges(markdownConnections: MarkdownConnection[] | null, layoutEdges: WhiteboardEdge[], cards: WhiteboardCard[]): WhiteboardEdge[] {
   const cardsByPath = new Map<string, WhiteboardCard>();
   for (const card of cards) {
     if (card.path) {
@@ -282,7 +309,7 @@ function reconcileEdges(markdownConnections: MarkdownConnection[], layoutEdges: 
     });
   }
 
-  if (markdownConnections.length === 0) {
+  if (markdownConnections === null) {
     return layoutEdges
       .filter((edge) => cards.some((card) => card.id === edge.from) && cards.some((card) => card.id === edge.to))
       .map((edge) => ({
@@ -319,8 +346,8 @@ function serializeCardsSection(model: WhiteboardModel): string {
     .filter((card) => card.path)
     .sort((a, b) => a.z - b.z)
     .map((card) => {
-      const alias = card.type === "whiteboard" ? basename(card.path ?? "") : undefined;
-      return `- ${wikiLinkForPath(card.path ?? "", model.folderPath, alias)}`;
+      const alias = card.title ?? (card.type === "whiteboard" ? basename(card.path ?? "") : undefined);
+      return `- ${wikiLinkForPath(card.path ?? "", model.folderPath, alias)} ^${card.id}`;
     });
   return lines.length > 0 ? lines.join("\n") : "";
 }
@@ -334,19 +361,16 @@ function serializeConnectionsSection(model: WhiteboardModel): string {
       return [];
     }
     const label = edge.label?.trim() || "relates to";
-    return `- ${wikiLinkForPath(from.path, model.folderPath)}: ${label} ${wikiLinkForPath(to.path, model.folderPath)}`;
+    return `- ${wikiLinkForPath(from.path, model.folderPath)}: ${label} ${wikiLinkForPath(to.path, model.folderPath)} ^${edge.id}`;
   });
   return lines.length > 0 ? lines.join("\n") : "";
 }
 
 function serializeLayoutBlock(model: WhiteboardModel): string {
   const layout = {
-    version: 1,
+    version: 2,
     cards: model.cards.map((card) => ({
       id: card.id,
-      type: card.type,
-      path: card.path,
-      title: card.title,
       x: card.x,
       y: card.y,
       width: card.width,
@@ -413,8 +437,8 @@ function normalizeViewport(viewport: ViewportState | undefined): ViewportState {
   };
 }
 
-function isLayoutCard(value: WhiteboardCard): value is WhiteboardCard {
-  return !!value && typeof value === "object" && typeof value.id === "string";
+function isLayoutCard(value: unknown): value is LayoutCardState {
+  return !!value && typeof value === "object" && typeof (value as { id?: unknown }).id === "string";
 }
 
 function isLayoutEdge(value: WhiteboardEdge): value is WhiteboardEdge {
@@ -466,4 +490,21 @@ function normalizeLabel(label: string | undefined): string | undefined {
     return undefined;
   }
   return normalized;
+}
+
+function modelLinkFingerprint(model: WhiteboardModel): string {
+  return JSON.stringify({
+    cards: model.cards.map((card) => ({
+      id: card.id,
+      path: card.path,
+      title: card.title,
+      type: card.type
+    })),
+    edges: model.edges.map((edge) => ({
+      id: edge.id,
+      from: edge.from,
+      to: edge.to,
+      label: edge.label
+    }))
+  });
 }

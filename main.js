@@ -474,8 +474,8 @@ function sanitizeFileName(name) {
   return sanitized.length > 0 ? sanitized : "Untitled";
 }
 function makeCardId(path, existingIds) {
-  const slug = pathWithoutMd(path).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "card";
-  const base = `card-${slug}-${smallHash(path)}`;
+  const slug = pathWithoutMd(path).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "card";
+  const base = `wb-card-${slug}-${smallHash(path)}`;
   let id = base;
   let index = 2;
   while (existingIds.has(id)) {
@@ -548,7 +548,7 @@ function createEmptyWhiteboardContent(filePath, settings) {
   const folderPath = parentPath(filePath);
   const title = whiteboardTitleFromPath(filePath);
   const model = {
-    version: 1,
+    version: 2,
     filePath,
     folderPath,
     title,
@@ -574,7 +574,7 @@ function parseWhiteboard(content, filePath, globalSettings) {
   const layoutEdges = Array.isArray(layout.edges) ? layout.edges.filter(isLayoutEdge) : [];
   const edges = reconcileEdges(markdownConnections, layoutEdges, cards);
   return {
-    version: 1,
+    version: 2,
     filePath,
     folderPath,
     title,
@@ -604,6 +604,23 @@ ${serializeLayoutBlock(model)}
 ${frontmatter}
 ---
 ${body}`;
+}
+function syncModelLinksFromWhiteboardMarkdown(existingContent, model) {
+  const split = splitFrontmatter(existingContent);
+  const bodyWithoutLayout = removeLayoutBlock(split.body);
+  const markdownCards = parseCardsSection(bodyWithoutLayout, model.folderPath);
+  if (markdownCards === null) {
+    return false;
+  }
+  const before = modelLinkFingerprint(model);
+  model.cards = reconcileCards(markdownCards, model.cards, model.settings);
+  const cardIds = new Set(model.cards.map((card) => card.id));
+  model.edges = model.edges.filter((edge) => cardIds.has(edge.from) && cardIds.has(edge.to));
+  const markdownConnections = parseConnectionsSection(bodyWithoutLayout, model.folderPath);
+  if (markdownConnections !== null) {
+    model.edges = reconcileEdges(markdownConnections, model.edges, model.cards);
+  }
+  return before !== modelLinkFingerprint(model);
 }
 function defaultBoardSettings(settings) {
   return {
@@ -635,7 +652,7 @@ function boardSettingsFromFrontmatter(frontmatter, globalSettings) {
 function boardSettingsToFrontmatter(settings) {
   return {
     whiteboard: true,
-    whiteboard_version: 1,
+    whiteboard_version: 2,
     grid: {
       size: settings.gridSize,
       snap: settings.gridSnap,
@@ -666,17 +683,22 @@ function removeLayoutBlock(body) {
   return body.replace(LAYOUT_BLOCK_RE, "").trimEnd();
 }
 function parseCardsSection(body, folderPath) {
+  var _a;
   const section = extractSection(body, "Cards");
-  if (!section) {
-    return [];
+  if (section === null) {
+    return null;
   }
   const links = [];
   const linkRe = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
+  const blockIdRe = /\^(wb-card-[A-Za-z0-9_-]+)/;
   for (const line of section.split("\n")) {
+    const cardId = (_a = blockIdRe.exec(line)) == null ? void 0 : _a[1];
+    linkRe.lastIndex = 0;
     let match = linkRe.exec(line);
     while (match) {
       links.push({
         path: resolveWikiTarget(match[1], folderPath),
+        id: cardId,
         alias: match[2]
       });
       match = linkRe.exec(line);
@@ -686,8 +708,8 @@ function parseCardsSection(body, folderPath) {
 }
 function parseConnectionsSection(body, folderPath) {
   const section = extractSection(body, "Connections");
-  if (!section) {
-    return [];
+  if (section === null) {
+    return null;
   }
   const connections = [];
   const linkRe = /\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g;
@@ -706,44 +728,43 @@ function parseConnectionsSection(body, folderPath) {
   return connections;
 }
 function reconcileCards(markdownCards, layoutCards, settings) {
-  var _a;
-  const existingIds = /* @__PURE__ */ new Set();
-  const byPath = /* @__PURE__ */ new Map();
+  var _a, _b;
+  const reservedIds = /* @__PURE__ */ new Set();
+  const emittedIds = /* @__PURE__ */ new Set();
+  const byId = /* @__PURE__ */ new Map();
+  const legacyByPath = /* @__PURE__ */ new Map();
   for (const card of layoutCards) {
-    if (!card.path) {
-      continue;
+    reservedIds.add(card.id);
+    byId.set(card.id, card);
+    if (card.path) {
+      legacyByPath.set(card.path, card);
     }
-    const id = card.id || makeCardId(card.path, existingIds);
-    existingIds.add(id);
-    byPath.set(card.path, {
-      ...card,
-      id,
-      type: (_a = card.type) != null ? _a : card.path.endsWith(".whiteboard.md") ? "whiteboard" : "note"
-    });
   }
-  const sourceCards = markdownCards.length > 0 ? markdownCards : layoutCards.map((card) => {
+  const sourceCards = markdownCards != null ? markdownCards : layoutCards.map((card) => {
     var _a2;
-    return { path: (_a2 = card.path) != null ? _a2 : "", alias: card.title };
+    return { id: card.id, path: (_a2 = card.path) != null ? _a2 : "", alias: card.title };
   });
   const cards = [];
   for (const [index, link] of sourceCards.entries()) {
     if (!link.path) {
       continue;
     }
-    const existing = byPath.get(link.path);
-    if (existing) {
-      cards.push(existing);
-      continue;
+    const existing = (_a = link.id ? byId.get(link.id) : void 0) != null ? _a : legacyByPath.get(link.path);
+    let id = (_b = link.id) != null ? _b : existing == null ? void 0 : existing.id;
+    if (!id || emittedIds.has(id)) {
+      id = makeCardId(link.path, /* @__PURE__ */ new Set([...reservedIds, ...emittedIds]));
     }
+    emittedIds.add(id);
     const position = defaultCardPosition(index, settings);
     cards.push({
-      id: makeCardId(link.path, existingIds),
+      ...existing,
+      id,
       type: link.path.endsWith(".whiteboard.md") ? "whiteboard" : "note",
       path: link.path,
       title: link.alias,
-      x: position.x,
-      y: position.y,
-      z: index + 1
+      x: numberValue(existing == null ? void 0 : existing.x, position.x),
+      y: numberValue(existing == null ? void 0 : existing.y, position.y),
+      z: numberValue(existing == null ? void 0 : existing.z, index + 1)
     });
   }
   return cards;
@@ -768,7 +789,7 @@ function reconcileEdges(markdownConnections, layoutEdges, cards) {
       graphMode: (_a = edge.graphMode) != null ? _a : "whiteboard-only"
     });
   }
-  if (markdownConnections.length === 0) {
+  if (markdownConnections === null) {
     return layoutEdges.filter((edge) => cards.some((card) => card.id === edge.from) && cards.some((card) => card.id === edge.to)).map((edge) => {
       var _a2;
       return {
@@ -801,9 +822,9 @@ function reconcileEdges(markdownConnections, layoutEdges, cards) {
 }
 function serializeCardsSection(model) {
   const lines = model.cards.filter((card) => card.path).sort((a, b) => a.z - b.z).map((card) => {
-    var _a, _b;
-    const alias = card.type === "whiteboard" ? basename((_a = card.path) != null ? _a : "") : void 0;
-    return `- ${wikiLinkForPath((_b = card.path) != null ? _b : "", model.folderPath, alias)}`;
+    var _a, _b, _c;
+    const alias = (_b = card.title) != null ? _b : card.type === "whiteboard" ? basename((_a = card.path) != null ? _a : "") : void 0;
+    return `- ${wikiLinkForPath((_c = card.path) != null ? _c : "", model.folderPath, alias)} ^${card.id}`;
   });
   return lines.length > 0 ? lines.join("\n") : "";
 }
@@ -817,18 +838,15 @@ function serializeConnectionsSection(model) {
       return [];
     }
     const label = ((_a = edge.label) == null ? void 0 : _a.trim()) || "relates to";
-    return `- ${wikiLinkForPath(from.path, model.folderPath)}: ${label} ${wikiLinkForPath(to.path, model.folderPath)}`;
+    return `- ${wikiLinkForPath(from.path, model.folderPath)}: ${label} ${wikiLinkForPath(to.path, model.folderPath)} ^${edge.id}`;
   });
   return lines.length > 0 ? lines.join("\n") : "";
 }
 function serializeLayoutBlock(model) {
   const layout = {
-    version: 1,
+    version: 2,
     cards: model.cards.map((card) => ({
       id: card.id,
-      type: card.type,
-      path: card.path,
-      title: card.title,
       x: card.x,
       y: card.y,
       width: card.width,
@@ -926,6 +944,22 @@ function normalizeLabel(label) {
   }
   return normalized;
 }
+function modelLinkFingerprint(model) {
+  return JSON.stringify({
+    cards: model.cards.map((card) => ({
+      id: card.id,
+      path: card.path,
+      title: card.title,
+      type: card.type
+    })),
+    edges: model.edges.map((edge) => ({
+      id: edge.id,
+      from: edge.from,
+      to: edge.to,
+      label: edge.label
+    }))
+  });
+}
 
 // src/features/whiteboard/modals.ts
 var import_obsidian5 = require("obsidian");
@@ -1017,6 +1051,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
     super(leaf);
     this.file = null;
     this.model = null;
+    this.lastBoardContent = null;
     this.notes = /* @__PURE__ */ new Map();
     this.renderScope = null;
     this.rootEl = null;
@@ -1034,6 +1069,9 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
     this.dragState = null;
     this.boardSaveTimer = null;
     this.noteSaveTimers = /* @__PURE__ */ new Map();
+    this.noteDraftVersions = /* @__PURE__ */ new Map();
+    this.noteSaveChains = /* @__PURE__ */ new Map();
+    this.boardDiskSyncTimer = null;
     this.pendingWheelPan = { x: 0, y: 0 };
     this.pendingWheelZoomDelta = 0;
     this.pendingWheelZoomPoint = null;
@@ -1041,6 +1079,9 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
     this.spaceDown = false;
     this.suppressNextContextMenu = false;
     this.plugin = plugin;
+    this.registerEvent(this.app.vault.on("modify", (file) => this.handleVaultModify(file)));
+    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.handleVaultRename(file, oldPath)));
+    this.registerEvent(this.app.vault.on("delete", (file) => this.handleVaultDelete(file)));
   }
   getViewType() {
     return VIEW_TYPE_WHITEBOARD;
@@ -1067,12 +1108,17 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
   }
   async onClose() {
     await this.flushAllSaves();
+    this.clearBoardDiskSyncTimer();
     this.unloadRenderScope();
     this.contentEl.empty();
   }
   async loadFile(file) {
+    if (this.file && this.file.path !== file.path) {
+      await this.flushAllSaves();
+    }
     this.file = file;
     const content = await this.app.vault.read(file);
+    this.lastBoardContent = content;
     this.model = parseWhiteboard(content, file.path, this.plugin.settings);
     await this.loadNotes();
     if (this.model.settings.autoInclude === "current-folder") {
@@ -1086,6 +1132,80 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
     }
     await this.flushAllSaves();
     await this.plugin.openSourceMarkdown(this.file);
+  }
+  handleVaultModify(file) {
+    var _a;
+    if (!(file instanceof import_obsidian6.TFile) || !this.file || !this.model) {
+      return;
+    }
+    if (file.path === this.file.path) {
+      this.scheduleBoardDiskSync();
+      return;
+    }
+    const activePath = this.activeEditorCardId ? (_a = this.findCard(this.activeEditorCardId)) == null ? void 0 : _a.path : null;
+    if (file.path !== activePath && this.model.cards.some((card) => card.path === file.path && card.type === "note")) {
+      void this.reloadNote(file.path).then(() => this.render());
+    }
+  }
+  handleVaultRename(file, oldPath) {
+    var _a;
+    if (!this.model) {
+      return;
+    }
+    const newPath = file.path;
+    if (((_a = this.file) == null ? void 0 : _a.path) === oldPath && file instanceof import_obsidian6.TFile) {
+      this.file = file;
+      this.model.filePath = file.path;
+      this.model.folderPath = parentPath(file.path);
+      this.scheduleBoardDiskSync();
+    }
+    let changed = false;
+    for (const card of this.model.cards) {
+      const renamedPath = this.renamedPath(card.path, oldPath, newPath);
+      if (!renamedPath) {
+        continue;
+      }
+      if (card.type === "note") {
+        this.moveNotePathState(card.path, renamedPath);
+      }
+      card.path = renamedPath;
+      card.type = isWhiteboardPath(renamedPath) ? "whiteboard" : "note";
+      card.missing = false;
+      changed = true;
+    }
+    if (changed) {
+      this.normalizeSelectionAfterModelSync();
+      this.scheduleBoardSave();
+      this.render();
+    }
+  }
+  handleVaultDelete(file) {
+    var _a;
+    if (((_a = this.file) == null ? void 0 : _a.path) === file.path) {
+      this.file = null;
+      this.model = null;
+      this.lastBoardContent = null;
+      this.clearBoardDiskSyncTimer();
+      this.render();
+      return;
+    }
+    if (!this.model) {
+      return;
+    }
+    let changed = false;
+    for (const card of this.model.cards) {
+      if (!this.pathDeleted(card.path, file.path)) {
+        continue;
+      }
+      if (card.path && card.type === "note") {
+        this.clearNotePathState(card.path);
+      }
+      card.missing = true;
+      changed = true;
+    }
+    if (changed) {
+      this.render();
+    }
   }
   async createNoteCardAt(point) {
     if (!this.file || !this.model) {
@@ -1135,6 +1255,75 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
     this.model.cards.push(card);
     this.notes.set(file.path, parseNoteDocument(file.path, await this.app.vault.read(file)));
     this.selectedCardId = card.id;
+    await this.saveBoardNow();
+    this.render();
+  }
+  async addDroppedFileCards(files, point) {
+    if (!this.model) {
+      return;
+    }
+    this.clearBoardDiskSyncTimer();
+    await this.syncBoardFromDisk();
+    if (!this.model) {
+      return;
+    }
+    const candidates = files.filter((file) => {
+      var _a;
+      return isMarkdownFile(file) && file.path !== ((_a = this.file) == null ? void 0 : _a.path);
+    });
+    if (candidates.length === 0) {
+      new import_obsidian6.Notice("Drop a Markdown note to add it to this whiteboard.");
+      return;
+    }
+    const existingByPath = new Map(this.model.cards.filter((card) => card.path).map((card) => [card.path, card]));
+    const existingIds = new Set(this.model.cards.map((card) => card.id));
+    const seen = /* @__PURE__ */ new Set();
+    let added = 0;
+    let selectedCardId = null;
+    for (const file of candidates) {
+      if (seen.has(file.path)) {
+        continue;
+      }
+      seen.add(file.path);
+      const existing = existingByPath.get(file.path);
+      if (existing) {
+        selectedCardId = existing.id;
+        continue;
+      }
+      const position = snapPoint(
+        {
+          x: point.x + added * this.model.settings.gridSize,
+          y: point.y + added * this.model.settings.gridSize
+        },
+        this.model.settings,
+        true
+      );
+      const card = {
+        id: makeCardId(file.path, existingIds),
+        type: isWhiteboardPath(file.path) ? "whiteboard" : "note",
+        path: file.path,
+        title: isWhiteboardPath(file.path) ? basename(file.path) : void 0,
+        x: position.x,
+        y: position.y,
+        z: this.nextZ() + added
+      };
+      this.model.cards.push(card);
+      if (card.type === "note") {
+        this.notes.set(file.path, parseNoteDocument(file.path, await this.app.vault.read(file)));
+      }
+      selectedCardId = card.id;
+      added += 1;
+    }
+    if (selectedCardId) {
+      this.selectedCardId = selectedCardId;
+      this.activeEditorCardId = null;
+      this.pendingFocusCardId = null;
+    }
+    if (added === 0) {
+      this.applySelectionClasses();
+      new import_obsidian6.Notice("That note is already on this whiteboard.");
+      return;
+    }
     await this.saveBoardNow();
     this.render();
   }
@@ -1287,6 +1476,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
     this.render();
   }
   render() {
+    this.captureActiveEditorDraft();
     this.unloadRenderScope();
     this.contentEl.empty();
     if (!this.file || !this.model) {
@@ -1527,13 +1717,21 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
       }
     });
     bodyInput.value = note.body;
+    const captureDraft = () => {
+      this.updateNoteDraft(note.path, bodyInput.value);
+    };
     scope.registerDomEvent(bodyInput, "input", () => {
-      note.body = bodyInput.value;
+      captureDraft();
       this.scheduleNoteSave(note.path);
+    });
+    scope.registerDomEvent(bodyInput, "blur", () => {
+      captureDraft();
+      void this.flushNoteSave(note.path);
     });
     scope.registerDomEvent(bodyInput, "keydown", (event) => {
       if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
         event.preventDefault();
+        captureDraft();
         void this.openBackingFile(card);
       }
     });
@@ -1559,10 +1757,217 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
     scope.registerDomEvent(this.viewportEl, "wheel", (event) => this.handleWheel(event), { passive: false });
     scope.registerDomEvent(this.viewportEl, "pointerdown", (event) => this.handleViewportPointerDown(event));
     scope.registerDomEvent(this.viewportEl, "contextmenu", (event) => this.showContextMenu(event));
+    scope.registerDomEvent(this.viewportEl, "dragenter", (event) => this.handleDragEnter(event));
+    scope.registerDomEvent(this.viewportEl, "dragover", (event) => this.handleDragOver(event));
+    scope.registerDomEvent(this.viewportEl, "dragleave", (event) => this.handleDragLeave(event));
+    scope.registerDomEvent(this.viewportEl, "drop", (event) => this.handleDrop(event));
     scope.registerDomEvent(this.rootEl.ownerDocument, "pointermove", (event) => this.handlePointerMove(event));
     scope.registerDomEvent(this.rootEl.ownerDocument, "pointerup", (event) => this.handlePointerUp(event));
     scope.registerDomEvent(this.rootEl.ownerDocument, "keydown", (event) => this.handleKeyDown(event));
     scope.registerDomEvent(this.rootEl.ownerDocument, "keyup", (event) => this.handleKeyUp(event));
+  }
+  handleDragEnter(event) {
+    var _a;
+    if (!this.canAcceptDrop(event.dataTransfer)) {
+      return;
+    }
+    event.preventDefault();
+    (_a = this.viewportEl) == null ? void 0 : _a.addClass("is-drop-target");
+  }
+  handleDragOver(event) {
+    var _a;
+    if (!this.canAcceptDrop(event.dataTransfer)) {
+      return;
+    }
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = "copy";
+    }
+    (_a = this.viewportEl) == null ? void 0 : _a.addClass("is-drop-target");
+  }
+  handleDragLeave(event) {
+    var _a, _b;
+    const relatedTarget = event.relatedTarget;
+    if (relatedTarget instanceof Node && ((_a = this.viewportEl) == null ? void 0 : _a.contains(relatedTarget))) {
+      return;
+    }
+    (_b = this.viewportEl) == null ? void 0 : _b.removeClass("is-drop-target");
+  }
+  async handleDrop(event) {
+    if (!this.model || !this.viewportEl || !event.dataTransfer) {
+      return;
+    }
+    const files = this.filesFromDataTransfer(event.dataTransfer);
+    if (files.length === 0) {
+      this.viewportEl.removeClass("is-drop-target");
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    this.viewportEl.removeClass("is-drop-target");
+    const point = this.screenToWorld(event.clientX, event.clientY);
+    await this.addDroppedFileCards(files, point);
+  }
+  canAcceptDrop(dataTransfer) {
+    if (!dataTransfer) {
+      return false;
+    }
+    return Array.from(dataTransfer.types).some(
+      (type) => type === "Files" || type.startsWith("text/") || type.includes("json") || type.toLowerCase().includes("obsidian")
+    );
+  }
+  filesFromDataTransfer(dataTransfer) {
+    const paths = /* @__PURE__ */ new Set();
+    for (const file of Array.from(dataTransfer.files)) {
+      if (file.path) {
+        this.addDroppedPathCandidate(paths, file.path, true);
+      }
+    }
+    for (const type of Array.from(dataTransfer.types)) {
+      const value = dataTransfer.getData(type);
+      if (!value) {
+        continue;
+      }
+      this.collectDroppedPaths(value, paths, type === "text/plain");
+    }
+    return Array.from(paths).map((path) => getFile(this.app, path)).filter((file) => !!file && isMarkdownFile(file));
+  }
+  collectDroppedPaths(raw, paths, allowLooseText) {
+    const text = raw.trim();
+    if (!text) {
+      return;
+    }
+    const wikiLinkRe = /\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]/g;
+    for (const match of text.matchAll(wikiLinkRe)) {
+      this.addDroppedPathCandidate(paths, match[1], true);
+    }
+    const attrRe = /\b(?:href|data-href|data-path|path)=["']([^"']+)["']/gi;
+    for (const match of text.matchAll(attrRe)) {
+      this.addDroppedPathCandidate(paths, match[1], true);
+    }
+    const obsidianUrlRe = /obsidian:\/\/[^\s"'<>]+/g;
+    for (const match of text.matchAll(obsidianUrlRe)) {
+      this.addDroppedPathCandidate(paths, match[0], true);
+    }
+    if (text.startsWith("{") || text.startsWith("[")) {
+      try {
+        this.collectDroppedPathsFromJson(JSON.parse(text), paths);
+      } catch (e) {
+      }
+    }
+    for (const line of text.split(/\r?\n/)) {
+      const candidate = line.trim();
+      if (!candidate || candidate.includes("<")) {
+        continue;
+      }
+      if (allowLooseText || /\.md(?:$|[#?])/.test(candidate) || candidate.startsWith("file://") || candidate.startsWith("obsidian://")) {
+        this.addDroppedPathCandidate(paths, candidate, allowLooseText);
+      }
+    }
+  }
+  collectDroppedPathsFromJson(value, paths) {
+    if (typeof value === "string") {
+      this.collectDroppedPaths(value, paths, false);
+      return;
+    }
+    if (!value || typeof value !== "object") {
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        this.collectDroppedPathsFromJson(item, paths);
+      }
+      return;
+    }
+    for (const [key, child] of Object.entries(value)) {
+      if (typeof child === "string" && /(?:path|file|link|href)$/i.test(key)) {
+        this.addDroppedPathCandidate(paths, child, true);
+      } else {
+        this.collectDroppedPathsFromJson(child, paths);
+      }
+    }
+  }
+  addDroppedPathCandidate(paths, candidate, allowWikiResolution) {
+    const path = this.resolveDroppedPath(candidate, allowWikiResolution);
+    if (path) {
+      paths.add(path);
+    }
+  }
+  resolveDroppedPath(candidate, allowWikiResolution) {
+    if (!this.model) {
+      return null;
+    }
+    const clean = this.cleanDroppedPathCandidate(candidate);
+    if (!clean) {
+      return null;
+    }
+    const fromUrl = this.pathFromDroppedUrl(clean);
+    if (fromUrl) {
+      return fromUrl;
+    }
+    const fromSystemPath = this.vaultPathFromSystemPath(clean);
+    if (fromSystemPath) {
+      return fromSystemPath;
+    }
+    const normalized = (0, import_obsidian6.normalizePath)(clean);
+    const exactFile = getFile(this.app, normalized);
+    if (exactFile) {
+      return exactFile.path;
+    }
+    if (allowWikiResolution) {
+      const resolved = resolveWikiTarget(clean, this.model.folderPath);
+      const resolvedFile = getFile(this.app, resolved);
+      if (resolvedFile) {
+        return resolvedFile.path;
+      }
+    }
+    return null;
+  }
+  cleanDroppedPathCandidate(candidate) {
+    let clean = candidate.trim();
+    clean = clean.replace(/^[-*]\s+/, "");
+    clean = clean.replace(/^["'<]+|[>"']+$/g, "");
+    try {
+      clean = decodeURIComponent(clean);
+    } catch (e) {
+    }
+    return clean.trim();
+  }
+  pathFromDroppedUrl(candidate) {
+    var _a;
+    try {
+      const url = new URL(candidate);
+      if (url.protocol === "file:") {
+        return this.vaultPathFromSystemPath(url.pathname);
+      }
+      if (url.protocol === "obsidian:") {
+        const fileParam = (_a = url.searchParams.get("file")) != null ? _a : url.searchParams.get("path");
+        if (fileParam) {
+          return this.resolveDroppedPath(fileParam, true);
+        }
+      }
+    } catch (e) {
+      return null;
+    }
+    return null;
+  }
+  vaultPathFromSystemPath(candidate) {
+    const getBasePath = this.app.vault.adapter.getBasePath;
+    if (!getBasePath) {
+      return null;
+    }
+    const basePath = (0, import_obsidian6.normalizePath)(getBasePath.call(this.app.vault.adapter));
+    const normalizedCandidate = (0, import_obsidian6.normalizePath)(candidate);
+    if (normalizedCandidate === basePath) {
+      return null;
+    }
+    const prefix = `${basePath}/`;
+    if (!normalizedCandidate.startsWith(prefix)) {
+      return null;
+    }
+    const vaultPath = (0, import_obsidian6.normalizePath)(normalizedCandidate.slice(prefix.length));
+    const file = getFile(this.app, vaultPath);
+    return file ? file.path : null;
   }
   handleWheel(event) {
     if (!this.model || !this.viewportEl) {
@@ -2141,6 +2546,142 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
       }
     }
   }
+  renamedPath(path, oldPath, newPath) {
+    if (!path) {
+      return null;
+    }
+    if (path === oldPath) {
+      return newPath;
+    }
+    const prefix = `${oldPath}/`;
+    return path.startsWith(prefix) ? `${newPath}/${path.slice(prefix.length)}` : null;
+  }
+  pathDeleted(path, deletedPath) {
+    if (!path) {
+      return false;
+    }
+    return path === deletedPath || path.startsWith(`${deletedPath}/`);
+  }
+  moveNotePathState(oldPath, newPath) {
+    const note = this.notes.get(oldPath);
+    if (note) {
+      this.notes.delete(oldPath);
+      note.path = newPath;
+      this.notes.set(newPath, note);
+    }
+    const version = this.noteDraftVersions.get(oldPath);
+    if (version !== void 0) {
+      this.noteDraftVersions.delete(oldPath);
+      this.noteDraftVersions.set(newPath, version);
+    }
+    const timer = this.noteSaveTimers.get(oldPath);
+    const win = this.contentEl.ownerDocument.defaultView;
+    if (timer !== void 0 && win) {
+      win.clearTimeout(timer);
+      this.noteSaveTimers.delete(oldPath);
+      this.scheduleNoteSave(newPath);
+    }
+    const chain = this.noteSaveChains.get(oldPath);
+    if (chain) {
+      this.noteSaveChains.delete(oldPath);
+      const followUp = chain.catch(() => void 0).then(() => this.saveNoteNow(newPath)).catch((error) => {
+        console.error("Failed to save renamed whiteboard card note", error);
+      });
+      this.noteSaveChains.set(newPath, followUp);
+      void followUp.finally(() => {
+        if (this.noteSaveChains.get(newPath) === followUp) {
+          this.noteSaveChains.delete(newPath);
+        }
+      });
+    }
+  }
+  clearNotePathState(path) {
+    this.notes.delete(path);
+    this.noteDraftVersions.delete(path);
+    this.noteSaveChains.delete(path);
+    const timer = this.noteSaveTimers.get(path);
+    const win = this.contentEl.ownerDocument.defaultView;
+    if (timer !== void 0 && win) {
+      win.clearTimeout(timer);
+    }
+    this.noteSaveTimers.delete(path);
+  }
+  normalizeSelectionAfterModelSync() {
+    if (this.selectedCardId && !this.findCard(this.selectedCardId)) {
+      this.selectedCardId = null;
+    }
+    if (this.activeEditorCardId && !this.findCard(this.activeEditorCardId)) {
+      this.activeEditorCardId = null;
+    }
+    if (this.pendingFocusCardId && !this.findCard(this.pendingFocusCardId)) {
+      this.pendingFocusCardId = null;
+    }
+    if (this.renamingCardId && !this.findCard(this.renamingCardId)) {
+      this.renamingCardId = null;
+    }
+    if (this.pendingRenameCardId && !this.findCard(this.pendingRenameCardId)) {
+      this.pendingRenameCardId = null;
+    }
+    if (this.pendingEdgeFromId && !this.findCard(this.pendingEdgeFromId)) {
+      this.pendingEdgeFromId = null;
+    }
+  }
+  scheduleBoardDiskSync() {
+    const win = this.contentEl.ownerDocument.defaultView;
+    if (!win) {
+      return;
+    }
+    this.clearBoardDiskSyncTimer();
+    this.boardDiskSyncTimer = win.setTimeout(() => {
+      this.boardDiskSyncTimer = null;
+      void this.syncBoardFromDisk();
+    }, 150);
+  }
+  clearBoardDiskSyncTimer() {
+    const win = this.contentEl.ownerDocument.defaultView;
+    if (this.boardDiskSyncTimer !== null && win) {
+      win.clearTimeout(this.boardDiskSyncTimer);
+    }
+    this.boardDiskSyncTimer = null;
+  }
+  async syncBoardFromDisk() {
+    if (!this.file || !this.model) {
+      return;
+    }
+    const content = await this.app.vault.read(this.file);
+    if (content === this.lastBoardContent) {
+      return;
+    }
+    const changed = await this.syncModelLinksFromContent(content);
+    this.lastBoardContent = content;
+    if (changed) {
+      this.render();
+    }
+  }
+  async syncModelLinksFromContent(content) {
+    var _a;
+    if (!this.model) {
+      return false;
+    }
+    this.captureActiveEditorDraft();
+    const activeCardId = this.activeEditorCardId;
+    const activeCard = activeCardId ? this.findCard(activeCardId) : null;
+    const activeDraft = (activeCard == null ? void 0 : activeCard.path) ? (_a = this.notes.get(activeCard.path)) == null ? void 0 : _a.body : void 0;
+    const changed = syncModelLinksFromWhiteboardMarkdown(content, this.model);
+    if (!changed) {
+      return false;
+    }
+    this.normalizeSelectionAfterModelSync();
+    await this.loadNotes();
+    if (activeCardId && activeDraft !== void 0) {
+      const nextActiveCard = this.findCard(activeCardId);
+      if ((nextActiveCard == null ? void 0 : nextActiveCard.path) && nextActiveCard.type === "note") {
+        this.updateNoteDraft(nextActiveCard.path, activeDraft);
+        this.scheduleNoteSave(nextActiveCard.path);
+      }
+    }
+    return true;
+  }
   async newNoteContent() {
     const templatePath = this.plugin.settings.newNoteTemplatePath.trim();
     const templateFile = templatePath ? getFile(this.app, templatePath) : null;
@@ -2258,21 +2799,69 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
     }, this.plugin.settings.saveDebounceMs);
     this.noteSaveTimers.set(path, timer);
   }
+  updateNoteDraft(path, body) {
+    var _a;
+    const note = this.notes.get(path);
+    if (!note) {
+      return;
+    }
+    if (note.body === body) {
+      return;
+    }
+    note.body = body;
+    this.noteDraftVersions.set(path, ((_a = this.noteDraftVersions.get(path)) != null ? _a : 0) + 1);
+  }
+  captureActiveEditorDraft(path) {
+    var _a;
+    if (!this.activeEditorCardId) {
+      return;
+    }
+    const card = this.findCard(this.activeEditorCardId);
+    if (!(card == null ? void 0 : card.path) || path && card.path !== path) {
+      return;
+    }
+    const editor = (_a = this.cardElements.get(card.id)) == null ? void 0 : _a.querySelector(".whiteboard-card-editor");
+    if (editor instanceof HTMLTextAreaElement) {
+      this.updateNoteDraft(card.path, editor.value);
+    }
+  }
   async flushNoteSave(path) {
+    var _a;
+    this.captureActiveEditorDraft(path);
     const timer = this.noteSaveTimers.get(path);
     const win = this.contentEl.ownerDocument.defaultView;
     if (timer !== void 0 && win) {
       win.clearTimeout(timer);
     }
     this.noteSaveTimers.delete(path);
+    const previous = (_a = this.noteSaveChains.get(path)) != null ? _a : Promise.resolve();
+    const save = previous.catch(() => void 0).then(() => this.saveNoteNow(path));
+    this.noteSaveChains.set(path, save);
+    try {
+      await save;
+    } finally {
+      if (this.noteSaveChains.get(path) === save) {
+        this.noteSaveChains.delete(path);
+      }
+    }
+  }
+  async saveNoteNow(path) {
+    var _a, _b;
     const note = this.notes.get(path);
     const file = getFile(this.app, path);
     if (!note || !file) {
       return;
     }
+    const version = (_a = this.noteDraftVersions.get(path)) != null ? _a : 0;
     const content = serializeNoteDocument(note);
     await this.app.vault.modify(file, content);
-    this.notes.set(path, parseNoteDocument(path, content));
+    const saved = parseNoteDocument(path, content);
+    note.content = saved.content;
+    note.preContent = saved.preContent;
+    note.defaults = saved.defaults;
+    if (((_b = this.noteDraftVersions.get(path)) != null ? _b : 0) === version) {
+      note.body = saved.body;
+    }
   }
   scheduleBoardSave() {
     const win = this.contentEl.ownerDocument.defaultView;
@@ -2297,10 +2886,29 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
     }
     this.boardSaveTimer = null;
     const existing = await this.app.vault.read(this.file);
-    await this.app.vault.modify(this.file, serializeWhiteboard(existing, this.model));
+    let syncedFromDisk = false;
+    if (this.lastBoardContent !== null && existing !== this.lastBoardContent) {
+      syncedFromDisk = await this.syncModelLinksFromContent(existing);
+    }
+    const nextContent = serializeWhiteboard(existing, this.model);
+    await this.app.vault.modify(this.file, nextContent);
+    this.lastBoardContent = nextContent;
+    if (syncedFromDisk) {
+      this.render();
+    }
   }
   async flushAllSaves() {
-    const paths = Array.from(this.noteSaveTimers.keys());
+    this.captureActiveEditorDraft();
+    const paths = new Set(this.noteSaveTimers.keys());
+    for (const path of this.noteSaveChains.keys()) {
+      paths.add(path);
+    }
+    if (this.activeEditorCardId) {
+      const activeCard = this.findCard(this.activeEditorCardId);
+      if (activeCard == null ? void 0 : activeCard.path) {
+        paths.add(activeCard.path);
+      }
+    }
     for (const path of paths) {
       await this.flushNoteSave(path);
     }

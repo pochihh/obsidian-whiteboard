@@ -52,7 +52,7 @@ export interface WhiteboardEdge {
 }
 
 export interface WhiteboardModel {
-  version: 1;
+  version: 2;
   filePath: string;
   folderPath: string;
   title: string;

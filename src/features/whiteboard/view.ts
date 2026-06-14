@@ -4,7 +4,9 @@ import {
   MarkdownRenderer,
   Menu,
   Notice,
+  normalizePath,
   setIcon,
+  TAbstractFile,
   TFile,
   TFolder,
   type WorkspaceLeaf,
@@ -15,7 +17,7 @@ import type { CardColor, NoteDocument, ViewportState, WhiteboardCard, Whiteboard
 import { VIEW_TYPE_WHITEBOARD } from "../../types";
 import { boardBounds, cardSize, findOpenPosition, snapPoint, snapSize, type Point, type Size } from "./layout";
 import { parseNoteDocument, serializeNoteDocument } from "./markdown";
-import { createEmptyWhiteboardContent, parseWhiteboard, serializeWhiteboard } from "./parser";
+import { createEmptyWhiteboardContent, parseWhiteboard, serializeWhiteboard, syncModelLinksFromWhiteboardMarkdown } from "./parser";
 import {
   basename,
   defaultWhiteboardPathForFolder,
@@ -27,6 +29,7 @@ import {
   makeCardId,
   makeEdgeId,
   parentPath,
+  resolveWikiTarget,
   sanitizeFileName,
   uniqueMarkdownPath,
   whiteboardTitleFromPath
@@ -74,11 +77,14 @@ interface RenderedEdge {
   mention?: boolean;
 }
 
+type DroppedFile = File & { path?: string };
+
 export class WhiteboardView extends ItemView {
   readonly plugin: WhiteboardPlugin;
   file: TFile | null = null;
 
   private model: WhiteboardModel | null = null;
+  private lastBoardContent: string | null = null;
   private notes = new Map<string, NoteDocument>();
   private renderScope: Component | null = null;
   private rootEl: HTMLElement | null = null;
@@ -96,6 +102,9 @@ export class WhiteboardView extends ItemView {
   private dragState: DragState | null = null;
   private boardSaveTimer: number | null = null;
   private noteSaveTimers = new Map<string, number>();
+  private noteDraftVersions = new Map<string, number>();
+  private noteSaveChains = new Map<string, Promise<void>>();
+  private boardDiskSyncTimer: number | null = null;
   private pendingWheelPan = { x: 0, y: 0 };
   private pendingWheelZoomDelta = 0;
   private pendingWheelZoomPoint: { x: number; y: number } | null = null;
@@ -106,6 +115,9 @@ export class WhiteboardView extends ItemView {
   constructor(leaf: WorkspaceLeaf, plugin: WhiteboardPlugin) {
     super(leaf);
     this.plugin = plugin;
+    this.registerEvent(this.app.vault.on("modify", (file) => this.handleVaultModify(file)));
+    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.handleVaultRename(file, oldPath)));
+    this.registerEvent(this.app.vault.on("delete", (file) => this.handleVaultDelete(file)));
   }
 
   getViewType(): string {
@@ -137,13 +149,18 @@ export class WhiteboardView extends ItemView {
 
   async onClose(): Promise<void> {
     await this.flushAllSaves();
+    this.clearBoardDiskSyncTimer();
     this.unloadRenderScope();
     this.contentEl.empty();
   }
 
   async loadFile(file: TFile): Promise<void> {
+    if (this.file && this.file.path !== file.path) {
+      await this.flushAllSaves();
+    }
     this.file = file;
     const content = await this.app.vault.read(file);
+    this.lastBoardContent = content;
     this.model = parseWhiteboard(content, file.path, this.plugin.settings);
     await this.loadNotes();
 
@@ -160,6 +177,88 @@ export class WhiteboardView extends ItemView {
     }
     await this.flushAllSaves();
     await this.plugin.openSourceMarkdown(this.file);
+  }
+
+  private handleVaultModify(file: TAbstractFile): void {
+    if (!(file instanceof TFile) || !this.file || !this.model) {
+      return;
+    }
+
+    if (file.path === this.file.path) {
+      this.scheduleBoardDiskSync();
+      return;
+    }
+
+    const activePath = this.activeEditorCardId ? this.findCard(this.activeEditorCardId)?.path : null;
+    if (file.path !== activePath && this.model.cards.some((card) => card.path === file.path && card.type === "note")) {
+      void this.reloadNote(file.path).then(() => this.render());
+    }
+  }
+
+  private handleVaultRename(file: TAbstractFile, oldPath: string): void {
+    if (!this.model) {
+      return;
+    }
+
+    const newPath = file.path;
+    if (this.file?.path === oldPath && file instanceof TFile) {
+      this.file = file;
+      this.model.filePath = file.path;
+      this.model.folderPath = parentPath(file.path);
+      this.scheduleBoardDiskSync();
+    }
+
+    let changed = false;
+    for (const card of this.model.cards) {
+      const renamedPath = this.renamedPath(card.path, oldPath, newPath);
+      if (!renamedPath) {
+        continue;
+      }
+      if (card.type === "note") {
+        this.moveNotePathState(card.path as string, renamedPath);
+      }
+      card.path = renamedPath;
+      card.type = isWhiteboardPath(renamedPath) ? "whiteboard" : "note";
+      card.missing = false;
+      changed = true;
+    }
+
+    if (changed) {
+      this.normalizeSelectionAfterModelSync();
+      this.scheduleBoardSave();
+      this.render();
+    }
+  }
+
+  private handleVaultDelete(file: TAbstractFile): void {
+    if (this.file?.path === file.path) {
+      this.file = null;
+      this.model = null;
+      this.lastBoardContent = null;
+      this.clearBoardDiskSyncTimer();
+      this.render();
+      return;
+    }
+
+    if (!this.model) {
+      return;
+    }
+
+    let changed = false;
+    for (const card of this.model.cards) {
+      if (!this.pathDeleted(card.path, file.path)) {
+        continue;
+      }
+      if (card.path && card.type === "note") {
+        this.clearNotePathState(card.path);
+      }
+      card.missing = true;
+      changed = true;
+    }
+
+    if (changed) {
+      this.render();
+    }
   }
 
   async createNoteCardAt(point?: Point): Promise<void> {
@@ -216,6 +315,83 @@ export class WhiteboardView extends ItemView {
     this.model.cards.push(card);
     this.notes.set(file.path, parseNoteDocument(file.path, await this.app.vault.read(file)));
     this.selectedCardId = card.id;
+    await this.saveBoardNow();
+    this.render();
+  }
+
+  async addDroppedFileCards(files: TFile[], point: Point): Promise<void> {
+    if (!this.model) {
+      return;
+    }
+
+    this.clearBoardDiskSyncTimer();
+    await this.syncBoardFromDisk();
+    if (!this.model) {
+      return;
+    }
+
+    const candidates = files.filter((file) => isMarkdownFile(file) && file.path !== this.file?.path);
+    if (candidates.length === 0) {
+      new Notice("Drop a Markdown note to add it to this whiteboard.");
+      return;
+    }
+
+    const existingByPath = new Map(this.model.cards.filter((card) => card.path).map((card) => [card.path as string, card]));
+    const existingIds = new Set(this.model.cards.map((card) => card.id));
+    const seen = new Set<string>();
+    let added = 0;
+    let selectedCardId: string | null = null;
+
+    for (const file of candidates) {
+      if (seen.has(file.path)) {
+        continue;
+      }
+      seen.add(file.path);
+
+      const existing = existingByPath.get(file.path);
+      if (existing) {
+        selectedCardId = existing.id;
+        continue;
+      }
+
+      const position = snapPoint(
+        {
+          x: point.x + added * this.model.settings.gridSize,
+          y: point.y + added * this.model.settings.gridSize
+        },
+        this.model.settings,
+        true
+      );
+      const card: WhiteboardCard = {
+        id: makeCardId(file.path, existingIds),
+        type: isWhiteboardPath(file.path) ? "whiteboard" : "note",
+        path: file.path,
+        title: isWhiteboardPath(file.path) ? basename(file.path) : undefined,
+        x: position.x,
+        y: position.y,
+        z: this.nextZ() + added
+      };
+
+      this.model.cards.push(card);
+      if (card.type === "note") {
+        this.notes.set(file.path, parseNoteDocument(file.path, await this.app.vault.read(file)));
+      }
+      selectedCardId = card.id;
+      added += 1;
+    }
+
+    if (selectedCardId) {
+      this.selectedCardId = selectedCardId;
+      this.activeEditorCardId = null;
+      this.pendingFocusCardId = null;
+    }
+
+    if (added === 0) {
+      this.applySelectionClasses();
+      new Notice("That note is already on this whiteboard.");
+      return;
+    }
+
     await this.saveBoardNow();
     this.render();
   }
@@ -390,6 +566,7 @@ export class WhiteboardView extends ItemView {
   }
 
   private render(): void {
+    this.captureActiveEditorDraft();
     this.unloadRenderScope();
     this.contentEl.empty();
 
@@ -655,13 +832,21 @@ export class WhiteboardView extends ItemView {
       }
     });
     bodyInput.value = note.body;
+    const captureDraft = () => {
+      this.updateNoteDraft(note.path, bodyInput.value);
+    };
     scope.registerDomEvent(bodyInput, "input", () => {
-      note.body = bodyInput.value;
+      captureDraft();
       this.scheduleNoteSave(note.path);
+    });
+    scope.registerDomEvent(bodyInput, "blur", () => {
+      captureDraft();
+      void this.flushNoteSave(note.path);
     });
     scope.registerDomEvent(bodyInput, "keydown", (event) => {
       if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
         event.preventDefault();
+        captureDraft();
         void this.openBackingFile(card);
       }
     });
@@ -690,10 +875,249 @@ export class WhiteboardView extends ItemView {
     scope.registerDomEvent(this.viewportEl, "wheel", (event) => this.handleWheel(event), { passive: false });
     scope.registerDomEvent(this.viewportEl, "pointerdown", (event) => this.handleViewportPointerDown(event));
     scope.registerDomEvent(this.viewportEl, "contextmenu", (event) => this.showContextMenu(event));
+    scope.registerDomEvent(this.viewportEl, "dragenter", (event) => this.handleDragEnter(event));
+    scope.registerDomEvent(this.viewportEl, "dragover", (event) => this.handleDragOver(event));
+    scope.registerDomEvent(this.viewportEl, "dragleave", (event) => this.handleDragLeave(event));
+    scope.registerDomEvent(this.viewportEl, "drop", (event) => this.handleDrop(event));
     scope.registerDomEvent(this.rootEl.ownerDocument, "pointermove", (event) => this.handlePointerMove(event));
     scope.registerDomEvent(this.rootEl.ownerDocument, "pointerup", (event) => this.handlePointerUp(event));
     scope.registerDomEvent(this.rootEl.ownerDocument, "keydown", (event) => this.handleKeyDown(event));
     scope.registerDomEvent(this.rootEl.ownerDocument, "keyup", (event) => this.handleKeyUp(event));
+  }
+
+  private handleDragEnter(event: DragEvent): void {
+    if (!this.canAcceptDrop(event.dataTransfer)) {
+      return;
+    }
+    event.preventDefault();
+    this.viewportEl?.addClass("is-drop-target");
+  }
+
+  private handleDragOver(event: DragEvent): void {
+    if (!this.canAcceptDrop(event.dataTransfer)) {
+      return;
+    }
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = "copy";
+    }
+    this.viewportEl?.addClass("is-drop-target");
+  }
+
+  private handleDragLeave(event: DragEvent): void {
+    const relatedTarget = event.relatedTarget;
+    if (relatedTarget instanceof Node && this.viewportEl?.contains(relatedTarget)) {
+      return;
+    }
+    this.viewportEl?.removeClass("is-drop-target");
+  }
+
+  private async handleDrop(event: DragEvent): Promise<void> {
+    if (!this.model || !this.viewportEl || !event.dataTransfer) {
+      return;
+    }
+
+    const files = this.filesFromDataTransfer(event.dataTransfer);
+    if (files.length === 0) {
+      this.viewportEl.removeClass("is-drop-target");
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+    this.viewportEl.removeClass("is-drop-target");
+    const point = this.screenToWorld(event.clientX, event.clientY);
+    await this.addDroppedFileCards(files, point);
+  }
+
+  private canAcceptDrop(dataTransfer: DataTransfer | null): boolean {
+    if (!dataTransfer) {
+      return false;
+    }
+    return Array.from(dataTransfer.types).some(
+      (type) => type === "Files" || type.startsWith("text/") || type.includes("json") || type.toLowerCase().includes("obsidian")
+    );
+  }
+
+  private filesFromDataTransfer(dataTransfer: DataTransfer): TFile[] {
+    const paths = new Set<string>();
+
+    for (const file of Array.from(dataTransfer.files) as DroppedFile[]) {
+      if (file.path) {
+        this.addDroppedPathCandidate(paths, file.path, true);
+      }
+    }
+
+    for (const type of Array.from(dataTransfer.types)) {
+      const value = dataTransfer.getData(type);
+      if (!value) {
+        continue;
+      }
+      this.collectDroppedPaths(value, paths, type === "text/plain");
+    }
+
+    return Array.from(paths)
+      .map((path) => getFile(this.app, path))
+      .filter((file): file is TFile => !!file && isMarkdownFile(file));
+  }
+
+  private collectDroppedPaths(raw: string, paths: Set<string>, allowLooseText: boolean): void {
+    const text = raw.trim();
+    if (!text) {
+      return;
+    }
+
+    const wikiLinkRe = /\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]/g;
+    for (const match of text.matchAll(wikiLinkRe)) {
+      this.addDroppedPathCandidate(paths, match[1], true);
+    }
+
+    const attrRe = /\b(?:href|data-href|data-path|path)=["']([^"']+)["']/gi;
+    for (const match of text.matchAll(attrRe)) {
+      this.addDroppedPathCandidate(paths, match[1], true);
+    }
+
+    const obsidianUrlRe = /obsidian:\/\/[^\s"'<>]+/g;
+    for (const match of text.matchAll(obsidianUrlRe)) {
+      this.addDroppedPathCandidate(paths, match[0], true);
+    }
+
+    if (text.startsWith("{") || text.startsWith("[")) {
+      try {
+        this.collectDroppedPathsFromJson(JSON.parse(text), paths);
+      } catch {
+        // Drag payloads are often plain text or HTML; invalid JSON is expected.
+      }
+    }
+
+    for (const line of text.split(/\r?\n/)) {
+      const candidate = line.trim();
+      if (!candidate || candidate.includes("<")) {
+        continue;
+      }
+      if (allowLooseText || /\.md(?:$|[#?])/.test(candidate) || candidate.startsWith("file://") || candidate.startsWith("obsidian://")) {
+        this.addDroppedPathCandidate(paths, candidate, allowLooseText);
+      }
+    }
+  }
+
+  private collectDroppedPathsFromJson(value: unknown, paths: Set<string>): void {
+    if (typeof value === "string") {
+      this.collectDroppedPaths(value, paths, false);
+      return;
+    }
+    if (!value || typeof value !== "object") {
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        this.collectDroppedPathsFromJson(item, paths);
+      }
+      return;
+    }
+
+    for (const [key, child] of Object.entries(value)) {
+      if (typeof child === "string" && /(?:path|file|link|href)$/i.test(key)) {
+        this.addDroppedPathCandidate(paths, child, true);
+      } else {
+        this.collectDroppedPathsFromJson(child, paths);
+      }
+    }
+  }
+
+  private addDroppedPathCandidate(paths: Set<string>, candidate: string, allowWikiResolution: boolean): void {
+    const path = this.resolveDroppedPath(candidate, allowWikiResolution);
+    if (path) {
+      paths.add(path);
+    }
+  }
+
+  private resolveDroppedPath(candidate: string, allowWikiResolution: boolean): string | null {
+    if (!this.model) {
+      return null;
+    }
+
+    const clean = this.cleanDroppedPathCandidate(candidate);
+    if (!clean) {
+      return null;
+    }
+
+    const fromUrl = this.pathFromDroppedUrl(clean);
+    if (fromUrl) {
+      return fromUrl;
+    }
+
+    const fromSystemPath = this.vaultPathFromSystemPath(clean);
+    if (fromSystemPath) {
+      return fromSystemPath;
+    }
+
+    const normalized = normalizePath(clean);
+    const exactFile = getFile(this.app, normalized);
+    if (exactFile) {
+      return exactFile.path;
+    }
+
+    if (allowWikiResolution) {
+      const resolved = resolveWikiTarget(clean, this.model.folderPath);
+      const resolvedFile = getFile(this.app, resolved);
+      if (resolvedFile) {
+        return resolvedFile.path;
+      }
+    }
+
+    return null;
+  }
+
+  private cleanDroppedPathCandidate(candidate: string): string {
+    let clean = candidate.trim();
+    clean = clean.replace(/^[-*]\s+/, "");
+    clean = clean.replace(/^["'<]+|[>"']+$/g, "");
+    try {
+      clean = decodeURIComponent(clean);
+    } catch {
+      // Keep the original candidate if it is not URI encoded.
+    }
+    return clean.trim();
+  }
+
+  private pathFromDroppedUrl(candidate: string): string | null {
+    try {
+      const url = new URL(candidate);
+      if (url.protocol === "file:") {
+        return this.vaultPathFromSystemPath(url.pathname);
+      }
+      if (url.protocol === "obsidian:") {
+        const fileParam = url.searchParams.get("file") ?? url.searchParams.get("path");
+        if (fileParam) {
+          return this.resolveDroppedPath(fileParam, true);
+        }
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  private vaultPathFromSystemPath(candidate: string): string | null {
+    const getBasePath = (this.app.vault.adapter as { getBasePath?: () => string }).getBasePath;
+    if (!getBasePath) {
+      return null;
+    }
+
+    const basePath = normalizePath(getBasePath.call(this.app.vault.adapter));
+    const normalizedCandidate = normalizePath(candidate);
+    if (normalizedCandidate === basePath) {
+      return null;
+    }
+    const prefix = `${basePath}/`;
+    if (!normalizedCandidate.startsWith(prefix)) {
+      return null;
+    }
+
+    const vaultPath = normalizePath(normalizedCandidate.slice(prefix.length));
+    const file = getFile(this.app, vaultPath);
+    return file ? file.path : null;
   }
 
   private handleWheel(event: WheelEvent): void {
@@ -1362,6 +1786,164 @@ export class WhiteboardView extends ItemView {
     }
   }
 
+  private renamedPath(path: string | undefined, oldPath: string, newPath: string): string | null {
+    if (!path) {
+      return null;
+    }
+    if (path === oldPath) {
+      return newPath;
+    }
+    const prefix = `${oldPath}/`;
+    return path.startsWith(prefix) ? `${newPath}/${path.slice(prefix.length)}` : null;
+  }
+
+  private pathDeleted(path: string | undefined, deletedPath: string): boolean {
+    if (!path) {
+      return false;
+    }
+    return path === deletedPath || path.startsWith(`${deletedPath}/`);
+  }
+
+  private moveNotePathState(oldPath: string, newPath: string): void {
+    const note = this.notes.get(oldPath);
+    if (note) {
+      this.notes.delete(oldPath);
+      note.path = newPath;
+      this.notes.set(newPath, note);
+    }
+
+    const version = this.noteDraftVersions.get(oldPath);
+    if (version !== undefined) {
+      this.noteDraftVersions.delete(oldPath);
+      this.noteDraftVersions.set(newPath, version);
+    }
+
+    const timer = this.noteSaveTimers.get(oldPath);
+    const win = this.contentEl.ownerDocument.defaultView;
+    if (timer !== undefined && win) {
+      win.clearTimeout(timer);
+      this.noteSaveTimers.delete(oldPath);
+      this.scheduleNoteSave(newPath);
+    }
+
+    const chain = this.noteSaveChains.get(oldPath);
+    if (chain) {
+      this.noteSaveChains.delete(oldPath);
+      const followUp = chain
+        .catch(() => undefined)
+        .then(() => this.saveNoteNow(newPath))
+        .catch((error) => {
+          console.error("Failed to save renamed whiteboard card note", error);
+        });
+      this.noteSaveChains.set(newPath, followUp);
+      void followUp.finally(() => {
+        if (this.noteSaveChains.get(newPath) === followUp) {
+          this.noteSaveChains.delete(newPath);
+        }
+      });
+    }
+  }
+
+  private clearNotePathState(path: string): void {
+    this.notes.delete(path);
+    this.noteDraftVersions.delete(path);
+    this.noteSaveChains.delete(path);
+
+    const timer = this.noteSaveTimers.get(path);
+    const win = this.contentEl.ownerDocument.defaultView;
+    if (timer !== undefined && win) {
+      win.clearTimeout(timer);
+    }
+    this.noteSaveTimers.delete(path);
+  }
+
+  private normalizeSelectionAfterModelSync(): void {
+    if (this.selectedCardId && !this.findCard(this.selectedCardId)) {
+      this.selectedCardId = null;
+    }
+    if (this.activeEditorCardId && !this.findCard(this.activeEditorCardId)) {
+      this.activeEditorCardId = null;
+    }
+    if (this.pendingFocusCardId && !this.findCard(this.pendingFocusCardId)) {
+      this.pendingFocusCardId = null;
+    }
+    if (this.renamingCardId && !this.findCard(this.renamingCardId)) {
+      this.renamingCardId = null;
+    }
+    if (this.pendingRenameCardId && !this.findCard(this.pendingRenameCardId)) {
+      this.pendingRenameCardId = null;
+    }
+    if (this.pendingEdgeFromId && !this.findCard(this.pendingEdgeFromId)) {
+      this.pendingEdgeFromId = null;
+    }
+  }
+
+  private scheduleBoardDiskSync(): void {
+    const win = this.contentEl.ownerDocument.defaultView;
+    if (!win) {
+      return;
+    }
+    this.clearBoardDiskSyncTimer();
+    this.boardDiskSyncTimer = win.setTimeout(() => {
+      this.boardDiskSyncTimer = null;
+      void this.syncBoardFromDisk();
+    }, 150);
+  }
+
+  private clearBoardDiskSyncTimer(): void {
+    const win = this.contentEl.ownerDocument.defaultView;
+    if (this.boardDiskSyncTimer !== null && win) {
+      win.clearTimeout(this.boardDiskSyncTimer);
+    }
+    this.boardDiskSyncTimer = null;
+  }
+
+  private async syncBoardFromDisk(): Promise<void> {
+    if (!this.file || !this.model) {
+      return;
+    }
+
+    const content = await this.app.vault.read(this.file);
+    if (content === this.lastBoardContent) {
+      return;
+    }
+
+    const changed = await this.syncModelLinksFromContent(content);
+    this.lastBoardContent = content;
+    if (changed) {
+      this.render();
+    }
+  }
+
+  private async syncModelLinksFromContent(content: string): Promise<boolean> {
+    if (!this.model) {
+      return false;
+    }
+
+    this.captureActiveEditorDraft();
+    const activeCardId = this.activeEditorCardId;
+    const activeCard = activeCardId ? this.findCard(activeCardId) : null;
+    const activeDraft = activeCard?.path ? this.notes.get(activeCard.path)?.body : undefined;
+
+    const changed = syncModelLinksFromWhiteboardMarkdown(content, this.model);
+    if (!changed) {
+      return false;
+    }
+
+    this.normalizeSelectionAfterModelSync();
+    await this.loadNotes();
+
+    if (activeCardId && activeDraft !== undefined) {
+      const nextActiveCard = this.findCard(activeCardId);
+      if (nextActiveCard?.path && nextActiveCard.type === "note") {
+        this.updateNoteDraft(nextActiveCard.path, activeDraft);
+        this.scheduleNoteSave(nextActiveCard.path);
+      }
+    }
+
+    return true;
+  }
+
   private async newNoteContent(): Promise<string> {
     const templatePath = this.plugin.settings.newNoteTemplatePath.trim();
     const templateFile = templatePath ? getFile(this.app, templatePath) : null;
@@ -1486,7 +2068,34 @@ export class WhiteboardView extends ItemView {
     this.noteSaveTimers.set(path, timer);
   }
 
+  private updateNoteDraft(path: string, body: string): void {
+    const note = this.notes.get(path);
+    if (!note) {
+      return;
+    }
+    if (note.body === body) {
+      return;
+    }
+    note.body = body;
+    this.noteDraftVersions.set(path, (this.noteDraftVersions.get(path) ?? 0) + 1);
+  }
+
+  private captureActiveEditorDraft(path?: string): void {
+    if (!this.activeEditorCardId) {
+      return;
+    }
+    const card = this.findCard(this.activeEditorCardId);
+    if (!card?.path || (path && card.path !== path)) {
+      return;
+    }
+    const editor = this.cardElements.get(card.id)?.querySelector(".whiteboard-card-editor");
+    if (editor instanceof HTMLTextAreaElement) {
+      this.updateNoteDraft(card.path, editor.value);
+    }
+  }
+
   private async flushNoteSave(path: string): Promise<void> {
+    this.captureActiveEditorDraft(path);
     const timer = this.noteSaveTimers.get(path);
     const win = this.contentEl.ownerDocument.defaultView;
     if (timer !== undefined && win) {
@@ -1494,14 +2103,34 @@ export class WhiteboardView extends ItemView {
     }
     this.noteSaveTimers.delete(path);
 
+    const previous = this.noteSaveChains.get(path) ?? Promise.resolve();
+    const save = previous.catch(() => undefined).then(() => this.saveNoteNow(path));
+    this.noteSaveChains.set(path, save);
+    try {
+      await save;
+    } finally {
+      if (this.noteSaveChains.get(path) === save) {
+        this.noteSaveChains.delete(path);
+      }
+    }
+  }
+
+  private async saveNoteNow(path: string): Promise<void> {
     const note = this.notes.get(path);
     const file = getFile(this.app, path);
     if (!note || !file) {
       return;
     }
+    const version = this.noteDraftVersions.get(path) ?? 0;
     const content = serializeNoteDocument(note);
     await this.app.vault.modify(file, content);
-    this.notes.set(path, parseNoteDocument(path, content));
+    const saved = parseNoteDocument(path, content);
+    note.content = saved.content;
+    note.preContent = saved.preContent;
+    note.defaults = saved.defaults;
+    if ((this.noteDraftVersions.get(path) ?? 0) === version) {
+      note.body = saved.body;
+    }
   }
 
   private scheduleBoardSave(): void {
@@ -1528,11 +2157,30 @@ export class WhiteboardView extends ItemView {
     }
     this.boardSaveTimer = null;
     const existing = await this.app.vault.read(this.file);
-    await this.app.vault.modify(this.file, serializeWhiteboard(existing, this.model));
+    let syncedFromDisk = false;
+    if (this.lastBoardContent !== null && existing !== this.lastBoardContent) {
+      syncedFromDisk = await this.syncModelLinksFromContent(existing);
+    }
+    const nextContent = serializeWhiteboard(existing, this.model);
+    await this.app.vault.modify(this.file, nextContent);
+    this.lastBoardContent = nextContent;
+    if (syncedFromDisk) {
+      this.render();
+    }
   }
 
   private async flushAllSaves(): Promise<void> {
-    const paths = Array.from(this.noteSaveTimers.keys());
+    this.captureActiveEditorDraft();
+    const paths = new Set(this.noteSaveTimers.keys());
+    for (const path of this.noteSaveChains.keys()) {
+      paths.add(path);
+    }
+    if (this.activeEditorCardId) {
+      const activeCard = this.findCard(this.activeEditorCardId);
+      if (activeCard?.path) {
+        paths.add(activeCard.path);
+      }
+    }
     for (const path of paths) {
       await this.flushNoteSave(path);
     }

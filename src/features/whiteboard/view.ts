@@ -1,6 +1,6 @@
 import {
   Component,
-  ItemView,
+  FileView,
   MarkdownRenderer,
   Menu,
   Notice,
@@ -9,8 +9,7 @@ import {
   TAbstractFile,
   TFile,
   TFolder,
-  type WorkspaceLeaf,
-  type ViewStateResult
+  type WorkspaceLeaf
 } from "obsidian";
 import type WhiteboardPlugin from "../../main";
 import type { CardColor, NoteDocument, ViewportState, WhiteboardCard, WhiteboardEdge, WhiteboardModel } from "../../types";
@@ -81,9 +80,8 @@ interface RenderedEdge {
 
 type DroppedFile = File & { path?: string };
 
-export class WhiteboardView extends ItemView {
+export class WhiteboardView extends FileView {
   readonly plugin: WhiteboardPlugin;
-  file: TFile | null = null;
 
   private model: WhiteboardModel | null = null;
   private lastBoardContent: string | null = null;
@@ -137,19 +135,12 @@ export class WhiteboardView extends ItemView {
     return "layout-dashboard";
   }
 
-  async setState(state: Record<string, unknown>, result: ViewStateResult): Promise<void> {
-    await super.setState(state, result);
-    const filePath = typeof state.file === "string" ? state.file : "";
-    const file = getFile(this.app, filePath);
-    if (file) {
-      await this.loadFile(file);
-    }
+  async onLoadFile(file: TFile): Promise<void> {
+    await this.loadFile(file);
   }
 
-  getState(): Record<string, unknown> {
-    return {
-      file: this.file?.path
-    };
+  async onUnloadFile(): Promise<void> {
+    await this.flushAllSaves();
   }
 
   async onClose(): Promise<void> {

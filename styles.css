@@ -533,17 +533,14 @@
   color: var(--text-muted);
 }
 
-.whiteboard-file-explorer-title {
-  color: var(--text-accent);
+.nav-file-title[data-path$=".whiteboard.md"].is-active,
+.nav-file.is-active > .nav-file-title[data-path$=".whiteboard.md"] {
+  background-color: transparent;
+  color: var(--nav-item-color);
 }
 
-.whiteboard-file-explorer-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  margin-right: 4px;
-  color: var(--text-accent);
-  vertical-align: -2px;
+.nav-file-title[data-path$=".whiteboard.md"].is-active:hover,
+.nav-file.is-active > .nav-file-title[data-path$=".whiteboard.md"]:hover {
+  background-color: var(--nav-item-background-hover);
+  color: var(--nav-item-color-hover);
 }

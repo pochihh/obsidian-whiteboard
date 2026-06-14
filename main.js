@@ -1258,10 +1258,9 @@ var NotePathModal = class extends import_obsidian6.Modal {
 };
 
 // src/features/whiteboard/view.ts
-var WhiteboardView = class extends import_obsidian7.ItemView {
+var WhiteboardView = class extends import_obsidian7.FileView {
   constructor(leaf, plugin) {
     super(leaf);
-    this.file = null;
     this.model = null;
     this.lastBoardContent = null;
     this.notes = /* @__PURE__ */ new Map();
@@ -1306,19 +1305,11 @@ var WhiteboardView = class extends import_obsidian7.ItemView {
   getIcon() {
     return "layout-dashboard";
   }
-  async setState(state, result) {
-    await super.setState(state, result);
-    const filePath = typeof state.file === "string" ? state.file : "";
-    const file = getFile(this.app, filePath);
-    if (file) {
-      await this.loadFile(file);
-    }
+  async onLoadFile(file) {
+    await this.loadFile(file);
   }
-  getState() {
-    var _a;
-    return {
-      file: (_a = this.file) == null ? void 0 : _a.path
-    };
+  async onUnloadFile() {
+    await this.flushAllSaves();
   }
   async onClose() {
     await this.flushAllSaves();
@@ -3417,8 +3408,6 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
     this.settings = { ...DEFAULT_SETTINGS };
     this.sourceMarkdownOpenPaths = /* @__PURE__ */ new Set();
     this.whiteboardLeafModes = {};
-    this.routingFileOpen = false;
-    this.routeTimer = null;
   }
   async onload() {
     await this.loadSettings();
@@ -3427,33 +3416,8 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
     this.addSettingTab(new WhiteboardSettingTab(this.app, this));
     this.registerCommands();
     this.registerFileMenu();
-    this.registerEvent(
-      this.app.workspace.on("file-open", (file) => {
-        this.scheduleRouteWhiteboardFileOpen(file);
-      })
-    );
-    this.registerEvent(
-      this.app.workspace.on("active-leaf-change", () => {
-        this.scheduleRouteActiveWhiteboardLeaf();
-      })
-    );
-    this.registerEvent(
-      this.app.workspace.on("layout-change", () => {
-        this.decorateFileExplorer();
-        this.scheduleRouteActiveWhiteboardLeaf();
-      })
-    );
-    this.registerEvent(this.app.vault.on("create", () => this.decorateFileExplorer()));
-    this.registerEvent(this.app.vault.on("rename", () => this.decorateFileExplorer()));
-    const win = this.app.workspace.containerEl.ownerDocument.defaultView;
-    if (win) {
-      this.registerInterval(win.setInterval(() => {
-        this.decorateFileExplorer();
-      }, 1500));
-    }
     this.app.workspace.onLayoutReady(() => {
-      this.decorateFileExplorer();
-      this.scheduleRouteActiveWhiteboardLeaf();
+      this.switchMarkdownWhiteboardsToWhiteboard();
     });
   }
   async loadSettings() {
@@ -3486,9 +3450,12 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
               plugin.whiteboardLeafModes[plugin.leafModeKey(this, filePath)] = "markdown";
               return next.apply(this, [state, ...rest]);
             }
-            const existingLeaf = plugin.findRootWhiteboardLeafForPath(filePath, this);
-            if (existingLeaf) {
-              return plugin.revealExistingWhiteboardLeaf(existingLeaf, this);
+            if (plugin.leafShowsWhiteboardFile(this, filePath)) {
+              plugin.whiteboardLeafModes[plugin.leafModeKey(this, filePath)] = "whiteboard";
+              if (state.active) {
+                plugin.app.workspace.setActiveLeaf(this, { focus: true });
+              }
+              return Promise.resolve();
             }
             plugin.whiteboardLeafModes[plugin.leafModeKey(this, filePath)] = "whiteboard";
             return next.apply(this, [{ ...state, type: VIEW_TYPE_WHITEBOARD }, ...rest]);
@@ -3502,18 +3469,16 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
       new import_obsidian8.Notice("That file is not a whiteboard.");
       return;
     }
-    const existingLeaf = this.findRootWhiteboardLeafForPath(file.path);
+    const existingLeaf = this.findRootWhiteboardLeafForFile(file);
     if (existingLeaf) {
-      await this.revealExistingWhiteboardLeaf(existingLeaf);
+      this.whiteboardLeafModes[this.leafModeKey(existingLeaf, file.path)] = "whiteboard";
+      await this.app.workspace.revealLeaf(existingLeaf);
+      this.app.workspace.setActiveLeaf(existingLeaf, { focus: true });
       return;
     }
     const leaf = this.getTargetNoteLeaf();
     this.whiteboardLeafModes[this.leafModeKey(leaf, file.path)] = "whiteboard";
-    await leaf.setViewState({
-      type: VIEW_TYPE_WHITEBOARD,
-      active: true,
-      state: { file: file.path }
-    });
+    await leaf.openFile(file, { active: true });
   }
   async openSourceMarkdown(file) {
     this.sourceMarkdownOpenPaths.add(file.path);
@@ -3792,74 +3757,6 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
       })
     );
   }
-  scheduleRouteWhiteboardFileOpen(file) {
-    this.scheduleRoute(() => this.routeWhiteboardFileOpen(file));
-  }
-  scheduleRouteActiveWhiteboardLeaf() {
-    this.scheduleRoute(() => this.routeActiveWhiteboardLeaf());
-  }
-  scheduleRoute(callback) {
-    const win = this.app.workspace.containerEl.ownerDocument.defaultView;
-    if (!win) {
-      return;
-    }
-    if (this.routeTimer !== null) {
-      win.clearTimeout(this.routeTimer);
-    }
-    this.routeTimer = win.setTimeout(() => {
-      this.routeTimer = null;
-      void callback();
-    }, 50);
-  }
-  async routeWhiteboardFileOpen(file) {
-    var _a;
-    if (!file || !isWhiteboardPath(file.path) || this.routingFileOpen) {
-      return;
-    }
-    if (this.sourceMarkdownOpenPaths.has(file.path)) {
-      return;
-    }
-    const existingLeaf = this.findRootWhiteboardLeafForPath(file.path);
-    if (existingLeaf) {
-      await this.revealExistingWhiteboardLeaf(existingLeaf);
-      return;
-    }
-    const targetLeaf = (_a = this.findRootMarkdownLeafForFile(file)) != null ? _a : this.getTargetNoteLeaf(false);
-    if (this.getWhiteboardLeafMode(targetLeaf, file.path) === "markdown") {
-      return;
-    }
-    this.routingFileOpen = true;
-    try {
-      this.whiteboardLeafModes[this.leafModeKey(targetLeaf, file.path)] = "whiteboard";
-      await targetLeaf.setViewState({
-        type: VIEW_TYPE_WHITEBOARD,
-        active: true,
-        state: { file: file.path }
-      });
-    } finally {
-      this.routingFileOpen = false;
-    }
-  }
-  async routeActiveWhiteboardLeaf() {
-    var _a;
-    if (this.routingFileOpen) {
-      return;
-    }
-    const activeLeaf = this.app.workspace.activeLeaf;
-    if (!activeLeaf || !this.isRootLeaf(activeLeaf)) {
-      return;
-    }
-    const viewState = activeLeaf.getViewState();
-    const filePath = typeof ((_a = viewState.state) == null ? void 0 : _a.file) === "string" ? viewState.state.file : "";
-    const file = getFile(this.app, filePath);
-    if (!file || !isWhiteboardPath(file.path) || viewState.type === VIEW_TYPE_WHITEBOARD) {
-      return;
-    }
-    if (this.getWhiteboardLeafMode(activeLeaf, file.path) === "markdown") {
-      return;
-    }
-    await this.routeWhiteboardFileOpen(file);
-  }
   async openCurrentWhiteboard() {
     const activeFile = this.app.workspace.getActiveFile();
     if (activeFile && isWhiteboardPath(activeFile.path)) {
@@ -3881,41 +3778,6 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
       return activeLeaf;
     }
     return this.app.workspace.getLeaf("tab");
-  }
-  findRootMarkdownLeafForFile(file) {
-    let result = null;
-    this.app.workspace.iterateRootLeaves((leaf) => {
-      var _a;
-      if (result) {
-        return;
-      }
-      const viewState = leaf.getViewState();
-      if (viewState.type === "markdown" && ((_a = viewState.state) == null ? void 0 : _a.file) === file.path) {
-        result = leaf;
-      }
-    });
-    return result;
-  }
-  findRootWhiteboardLeafForPath(filePath, excludeLeaf) {
-    let result = null;
-    this.app.workspace.iterateRootLeaves((leaf) => {
-      var _a;
-      if (result || leaf === excludeLeaf) {
-        return;
-      }
-      const viewState = leaf.getViewState();
-      if (viewState.type === VIEW_TYPE_WHITEBOARD && ((_a = viewState.state) == null ? void 0 : _a.file) === filePath) {
-        result = leaf;
-      }
-    });
-    return result;
-  }
-  async revealExistingWhiteboardLeaf(existingLeaf, duplicateLeaf) {
-    await this.app.workspace.revealLeaf(existingLeaf);
-    this.app.workspace.setActiveLeaf(existingLeaf, { focus: true });
-    if (duplicateLeaf && duplicateLeaf !== existingLeaf && this.isRootLeaf(duplicateLeaf) && duplicateLeaf.view.getViewType() === "empty") {
-      duplicateLeaf.detach();
-    }
   }
   leafModeKey(leaf, filePath) {
     const leafId = leaf.id;
@@ -3949,19 +3811,37 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
     const viewType = leaf.view.getViewType();
     return viewType === "markdown" || viewType === VIEW_TYPE_WHITEBOARD;
   }
-  decorateFileExplorer() {
+  findRootWhiteboardLeafForFile(file) {
+    let result = null;
+    this.app.workspace.iterateRootLeaves((leaf) => {
+      if (result || leaf.view.getViewType() !== VIEW_TYPE_WHITEBOARD) {
+        return;
+      }
+      if (this.leafViewFilePath(leaf) === file.path) {
+        result = leaf;
+      }
+    });
+    return result;
+  }
+  switchMarkdownWhiteboardsToWhiteboard() {
     var _a;
-    const doc = this.app.workspace.containerEl.ownerDocument;
-    const titles = doc.querySelectorAll(".nav-file-title[data-path$='.whiteboard.md']");
-    for (const title of Array.from(titles)) {
-      title.addClass("whiteboard-file-explorer-title");
-      (_a = title.parentElement) == null ? void 0 : _a.addClass("whiteboard-file-explorer-item");
-      if (title.querySelector(".whiteboard-file-explorer-icon")) {
+    for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+      const viewState = leaf.getViewState();
+      const filePath = typeof ((_a = viewState.state) == null ? void 0 : _a.file) === "string" ? viewState.state.file : "";
+      if (!isWhiteboardPath(filePath) || this.getWhiteboardLeafMode(leaf, filePath) === "markdown") {
         continue;
       }
-      const icon = title.createSpan({ cls: "whiteboard-file-explorer-icon" });
-      (0, import_obsidian8.setIcon)(icon, "layout-dashboard");
-      title.prepend(icon);
+      this.whiteboardLeafModes[this.leafModeKey(leaf, filePath)] = "whiteboard";
+      void leaf.setViewState({ ...viewState, type: VIEW_TYPE_WHITEBOARD });
     }
+  }
+  leafShowsWhiteboardFile(leaf, filePath) {
+    var _a;
+    const viewState = leaf.getViewState();
+    return viewState.type === VIEW_TYPE_WHITEBOARD && (((_a = viewState.state) == null ? void 0 : _a.file) === filePath || this.leafViewFilePath(leaf) === filePath);
+  }
+  leafViewFilePath(leaf) {
+    const file = leaf.view.file;
+    return file instanceof import_obsidian8.TFile ? file.path : null;
   }
 };

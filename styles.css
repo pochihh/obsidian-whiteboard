@@ -3,6 +3,10 @@
   --whiteboard-card-bg: var(--background-primary);
   --whiteboard-card-border: var(--background-modifier-border);
   --whiteboard-card-shadow: rgba(0, 0, 0, 0.16);
+  --whiteboard-card-padding-top: 16px;
+  --whiteboard-card-padding-right: 28px;
+  --whiteboard-card-padding-bottom: 24px;
+  --whiteboard-card-padding-left: 32px;
   --whiteboard-grid-line: rgba(128, 128, 128, 0.18);
   --whiteboard-grid-major: rgba(128, 128, 128, 0.24);
   display: flex;
@@ -263,7 +267,7 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  padding: 6px;
+  padding: var(--whiteboard-card-padding-top) var(--whiteboard-card-padding-right) var(--whiteboard-card-padding-bottom) var(--whiteboard-card-padding-left);
   overflow: hidden;
 }
 

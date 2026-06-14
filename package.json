@@ -1,0 +1,30 @@
+{
+  "name": "obsidian-whiteboard",
+  "version": "0.1.0",
+  "description": "Folder-scoped visual Markdown note boards with editable cards, graph-visible links, and visible layout state.",
+  "main": "main.js",
+  "scripts": {
+    "dev": "node esbuild.config.mjs --watch",
+    "build": "tsc --noEmit --skipLibCheck && node esbuild.config.mjs production",
+    "check": "npm run build",
+    "install-test-vault": "node scripts/install-test-vault.mjs \"/Users/toby/Test Vault\""
+  },
+  "keywords": [
+    "obsidian",
+    "whiteboard",
+    "markdown",
+    "canvas"
+  ],
+  "author": "Toby",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^20.14.10",
+    "builtin-modules": "^3.3.0",
+    "esbuild": "^0.21.5",
+    "obsidian": "^1.6.7",
+    "typescript": "^5.5.3"
+  },
+  "dependencies": {
+    "monkey-around": "^3.0.0"
+  }
+}

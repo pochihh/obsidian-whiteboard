@@ -17,6 +17,7 @@ import type { CardColor, NoteDocument, ViewportState, WhiteboardCard, Whiteboard
 import { VIEW_TYPE_WHITEBOARD } from "../../types";
 import { boardBounds, cardSize, findOpenPosition, snapPoint, snapSize, type Point, type Size } from "./layout";
 import { parseNoteDocument, serializeNoteDocument } from "./markdown";
+import { EmbeddedNoteLeafManager } from "./embedded-note-leaf";
 import { createEmptyWhiteboardContent, parseWhiteboard, serializeWhiteboard, syncModelLinksFromWhiteboardMarkdown } from "./parser";
 import {
   basename,
@@ -45,6 +46,7 @@ type DragState =
       startX: number;
       startY: number;
       moved: boolean;
+      editOnClick?: boolean;
     }
   | {
       kind: "resize";
@@ -85,6 +87,7 @@ export class WhiteboardView extends ItemView {
 
   private model: WhiteboardModel | null = null;
   private lastBoardContent: string | null = null;
+  private readonly embeddedNoteLeaves: EmbeddedNoteLeafManager;
   private notes = new Map<string, NoteDocument>();
   private renderScope: Component | null = null;
   private rootEl: HTMLElement | null = null;
@@ -111,10 +114,12 @@ export class WhiteboardView extends ItemView {
   private wheelFrame: number | null = null;
   private spaceDown = false;
   private suppressNextContextMenu = false;
+  private suppressNextEmbeddedEditCardId: string | null = null;
 
   constructor(leaf: WorkspaceLeaf, plugin: WhiteboardPlugin) {
     super(leaf);
     this.plugin = plugin;
+    this.embeddedNoteLeaves = new EmbeddedNoteLeafManager(plugin.app);
     this.registerEvent(this.app.vault.on("modify", (file) => this.handleVaultModify(file)));
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.handleVaultRename(file, oldPath)));
     this.registerEvent(this.app.vault.on("delete", (file) => this.handleVaultDelete(file)));
@@ -151,6 +156,7 @@ export class WhiteboardView extends ItemView {
     await this.flushAllSaves();
     this.clearBoardDiskSyncTimer();
     this.unloadRenderScope();
+    this.embeddedNoteLeaves.destroy();
     this.contentEl.empty();
   }
 
@@ -686,7 +692,7 @@ export class WhiteboardView extends ItemView {
 
       this.renderResizeHandles(scope, cardEl, card);
 
-      scope.registerDomEvent(cardEl, "pointerdown", (event) => this.handleCardPointerDown(event, card));
+      scope.registerDomEvent(cardEl, "pointerdown", (event) => this.handleCardPointerDown(event, card), { capture: true });
       scope.registerDomEvent(cardEl, "dblclick", () => {
         if (card.type === "whiteboard") {
           void this.openWhiteboardCard(card);
@@ -798,7 +804,57 @@ export class WhiteboardView extends ItemView {
       return;
     }
 
+    if (this.plugin.settings.cardRenderer === "obsidian") {
+      const host = content.createDiv({ cls: "whiteboard-card-embed whiteboard-card-scroll" });
+      scope.registerDomEvent(host, "click", (event) => {
+        if (this.suppressNextEmbeddedEditCardId === card.id) {
+          this.suppressNextEmbeddedEditCardId = null;
+          return;
+        }
+        if (this.activeEditorCardId !== card.id) {
+          event.stopPropagation();
+          void this.startEmbeddedNoteEditing(card, true);
+        }
+      }, { capture: true });
+      scope.registerDomEvent(host, "focusout", () => {
+        void this.embeddedNoteLeaves.flush(card.id);
+      });
+      void this.mountEmbeddedNoteCard(scope, content, host, card, file, note);
+      return;
+    }
+
     this.renderFallbackNoteCard(scope, content, card, note);
+  }
+
+  private async mountEmbeddedNoteCard(
+    scope: Component,
+    content: HTMLElement,
+    host: HTMLElement,
+    card: WhiteboardCard,
+    file: TFile,
+    note: NoteDocument
+  ): Promise<void> {
+    const mode = this.cardEditMode(card);
+    const mounted = await this.embeddedNoteLeaves.mount(card.id, file, host, this.contentEl.ownerDocument, scope, mode);
+    if (!mounted) {
+      host.remove();
+      this.renderFallbackNoteCard(scope, content, card, note);
+      return;
+    }
+
+    if (!host.isConnected) {
+      this.embeddedNoteLeaves.remove(card.id);
+      return;
+    }
+
+    await this.embeddedNoteLeaves.setMode(
+      card.id,
+      mode,
+      this.activeEditorCardId === card.id && mode !== "preview" && this.pendingFocusCardId === card.id
+    );
+    if (this.pendingFocusCardId === card.id) {
+      this.pendingFocusCardId = null;
+    }
   }
 
   private renderFallbackNoteCard(scope: Component, content: HTMLElement, card: WhiteboardCard, note: NoteDocument): void {
@@ -859,12 +915,35 @@ export class WhiteboardView extends ItemView {
   private setCardEditMode(card: WhiteboardCard, mode: CardEditMode, focus: boolean): void {
     card.mode = mode;
     this.activeEditorCardId = mode === "preview" ? (this.activeEditorCardId === card.id ? null : this.activeEditorCardId) : card.id;
-    if (focus && mode !== "preview") {
+    if (this.embeddedNoteLeaves.has(card.id)) {
+      void this.embeddedNoteLeaves.setMode(card.id, mode, focus);
+    } else if (focus && mode !== "preview") {
       this.pendingFocusCardId = card.id;
     }
     this.applySelectionClasses();
     this.scheduleBoardSave();
-    this.render();
+    if (!this.embeddedNoteLeaves.has(card.id)) {
+      this.render();
+    }
+  }
+
+  private async startEmbeddedNoteEditing(card: WhiteboardCard, focus: boolean): Promise<void> {
+    if (!this.embeddedNoteLeaves.has(card.id)) {
+      this.activeEditorCardId = card.id;
+      card.mode = "live-preview";
+      this.pendingFocusCardId = focus ? card.id : null;
+      this.render();
+      return;
+    }
+
+    this.selectedCardId = card.id;
+    this.activeEditorCardId = card.id;
+    card.z = this.nextZ();
+    card.mode = card.mode === "source" ? "source" : "live-preview";
+    this.applyCardBox(card);
+    this.applySelectionClasses();
+    await this.embeddedNoteLeaves.setMode(card.id, card.mode, focus);
+    this.scheduleBoardSave();
   }
 
   private registerSurfaceEvents(scope: Component): void {
@@ -1178,12 +1257,16 @@ export class WhiteboardView extends ItemView {
     }
 
     const target = event.target instanceof HTMLElement ? event.target : null;
+    const embeddedHost = target?.closest(".whiteboard-card-embed");
+    const activeEmbeddedEditor = embeddedHost && this.activeEditorCardId === card.id;
     if (
       !target ||
-      isEditableTarget(target) ||
+      (!embeddedHost && isEditableTarget(target)) ||
       target.closest("button") ||
+      target.closest(".whiteboard-card-file-name") ||
       target.closest(".whiteboard-card-connector") ||
-      target.closest(".whiteboard-card-file-row")
+      target.closest(".whiteboard-resize-handle") ||
+      activeEmbeddedEditor
     ) {
       return;
     }
@@ -1218,7 +1301,8 @@ export class WhiteboardView extends ItemView {
       startClientY: event.clientY,
       startX: card.x,
       startY: card.y,
-      moved: false
+      moved: false,
+      editOnClick: Boolean(embeddedHost)
     };
   }
 
@@ -1316,6 +1400,21 @@ export class WhiteboardView extends ItemView {
         void this.commitResize(card);
       }
       return;
+    }
+
+    if (dragState.kind === "move") {
+      const card = this.findCard(dragState.cardId);
+      if (dragState.moved) {
+        if (dragState.editOnClick) {
+          this.suppressNextEmbeddedEditCardId = dragState.cardId;
+        }
+        this.scheduleBoardSave();
+        return;
+      }
+      if (dragState.editOnClick && card) {
+        void this.startEmbeddedNoteEditing(card, true);
+        return;
+      }
     }
 
     this.scheduleBoardSave();
@@ -1670,7 +1769,7 @@ export class WhiteboardView extends ItemView {
     if (card.type === "note" && card.path) {
       const note = this.notes.get(card.path);
       if (note && (note.defaults.width === undefined || note.defaults.height === undefined)) {
-        await this.flushNoteSave(card.path);
+        await this.flushCardNote(card);
         await this.updateNoteCardDefaults(card.path, {
           width: size.width,
           height: size.height
@@ -1703,8 +1802,7 @@ export class WhiteboardView extends ItemView {
     }
 
     if (card.path) {
-      await this.flushNoteSave(card.path);
-      await this.reloadNote(card.path);
+      await this.flushCardNote(card);
     }
 
     this.model.cards = this.model.cards.filter((candidate) => candidate.id !== cardId);
@@ -1969,7 +2067,7 @@ export class WhiteboardView extends ItemView {
     if (!card.path || card.type !== "note") {
       return;
     }
-    await this.flushNoteSave(card.path);
+    await this.flushCardNote(card);
     this.selectedCardId = card.id;
     this.renamingCardId = card.id;
     this.pendingRenameCardId = card.id;
@@ -1985,7 +2083,7 @@ export class WhiteboardView extends ItemView {
       return;
     }
 
-    await this.flushNoteSave(card.path);
+    await this.flushCardNote(card);
     const newPath = joinVaultPath(parentPath(card.path), `${sanitizeFileName(name)}.md`);
     if (newPath === card.path) {
       this.renamingCardId = null;
@@ -2028,7 +2126,7 @@ export class WhiteboardView extends ItemView {
     if (this.activeEditorCardId) {
       const card = this.findCard(this.activeEditorCardId);
       if (card?.path) {
-        await this.flushNoteSave(card.path);
+        await this.flushCardNote(card);
       }
     }
     const hadState = this.selectedCardId || this.activeEditorCardId || this.pendingEdgeFromId || this.renamingCardId;
@@ -2046,11 +2144,23 @@ export class WhiteboardView extends ItemView {
     if (this.activeEditorCardId) {
       const card = this.findCard(this.activeEditorCardId);
       if (card?.path) {
-        await this.flushNoteSave(card.path);
+        await this.flushCardNote(card);
       }
     }
     this.activeEditorCardId = null;
     this.render();
+  }
+
+  private async flushCardNote(card: WhiteboardCard): Promise<void> {
+    if (!card.path) {
+      return;
+    }
+    if (this.embeddedNoteLeaves.has(card.id)) {
+      await this.embeddedNoteLeaves.flush(card.id);
+      await this.reloadNote(card.path);
+      return;
+    }
+    await this.flushNoteSave(card.path);
   }
 
   private scheduleNoteSave(path: string): void {
@@ -2171,13 +2281,25 @@ export class WhiteboardView extends ItemView {
 
   private async flushAllSaves(): Promise<void> {
     this.captureActiveEditorDraft();
+    await this.embeddedNoteLeaves.flushAll();
+    const embeddedPaths = new Set<string>();
+    for (const cardId of this.embeddedNoteLeaves.mountedCardIds()) {
+      const card = this.findCard(cardId);
+      if (card?.path) {
+        embeddedPaths.add(card.path);
+        await this.reloadNote(card.path);
+      }
+    }
     const paths = new Set(this.noteSaveTimers.keys());
     for (const path of this.noteSaveChains.keys()) {
       paths.add(path);
     }
+    for (const path of embeddedPaths) {
+      paths.delete(path);
+    }
     if (this.activeEditorCardId) {
       const activeCard = this.findCard(this.activeEditorCardId);
-      if (activeCard?.path) {
+      if (activeCard?.path && !this.embeddedNoteLeaves.has(activeCard.id)) {
         paths.add(activeCard.path);
       }
     }

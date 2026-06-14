@@ -8,6 +8,7 @@ export const DEFAULT_SETTINGS: WhiteboardPluginSettings = {
   defaultCardHeight: 240,
   defaultCardColor: "default",
   showBackingFileOnHover: true,
+  cardRenderer: "obsidian",
   defaultEditMode: "live-preview",
   gridSize: 24,
   showGrid: true,
@@ -103,6 +104,20 @@ export class WhiteboardSettingTab extends PluginSettingTab {
           .setValue(this.host.settings.defaultCardColor)
           .onChange(async (value) => {
             this.host.settings.defaultCardColor = value as CardColor;
+            await this.host.saveSettings();
+          });
+      });
+
+    new Setting(containerEl)
+      .setName("Card renderer")
+      .setDesc("Use Obsidian embeds for note cards, or the legacy textarea renderer.")
+      .addDropdown((dropdown) => {
+        dropdown
+          .addOption("obsidian", "Obsidian embed")
+          .addOption("legacy", "Legacy")
+          .setValue(this.host.settings.cardRenderer)
+          .onChange(async (value) => {
+            this.host.settings.cardRenderer = value as WhiteboardPluginSettings["cardRenderer"];
             await this.host.saveSettings();
           });
       });

@@ -279,12 +279,59 @@
 }
 
 .whiteboard-card-preview,
-.whiteboard-card-editor {
+.whiteboard-card-editor,
+.whiteboard-card-embed {
   flex: 1 1 auto;
   min-height: 0;
   width: 100%;
   overflow: auto;
   border-radius: 6px;
+}
+
+.whiteboard-card-embed {
+  position: relative;
+  background: transparent;
+}
+
+.whiteboard-card-embed .whiteboard-embedded-note-root,
+.whiteboard-card-embed .workspace-leaf,
+.whiteboard-card-embed .workspace-leaf-content,
+.whiteboard-card-embed .view-content,
+.whiteboard-card-embed .markdown-source-view,
+.whiteboard-card-embed .markdown-preview-view {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: transparent !important;
+}
+
+.whiteboard-card-embed .workspace-tabs,
+.whiteboard-card-embed .workspace-leaf,
+.whiteboard-card-embed .workspace-leaf-content {
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+.whiteboard-card-embed .view-header,
+.whiteboard-card-embed .inline-title {
+  display: none !important;
+}
+
+.whiteboard-card-embed .view-content,
+.whiteboard-card-embed .markdown-source-view.mod-cm6,
+.whiteboard-card-embed .markdown-preview-view {
+  padding: 0 !important;
+}
+
+.whiteboard-card-embed .cm-editor {
+  height: 100%;
+  background: transparent !important;
+}
+
+.whiteboard-card-embed .cm-scroller,
+.whiteboard-card-embed .cm-content,
+.whiteboard-card-embed .markdown-preview-sizer {
+  padding: 0 !important;
 }
 
 .whiteboard-card-preview {

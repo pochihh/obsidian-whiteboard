@@ -83,6 +83,7 @@ export interface WhiteboardPluginSettings {
   defaultCardHeight: number;
   defaultCardColor: CardColor;
   showBackingFileOnHover: boolean;
+  cardRenderer: "legacy" | "obsidian";
   defaultEditMode: "live-preview" | "source" | "preview";
   gridSize: number;
   showGrid: boolean;

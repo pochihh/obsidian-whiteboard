@@ -26,7 +26,7 @@ __export(main_exports, {
   default: () => WhiteboardPlugin
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian7 = require("obsidian");
+var import_obsidian8 = require("obsidian");
 
 // node_modules/monkey-around/dist/index.mjs
 function around(obj, factories) {
@@ -73,6 +73,7 @@ var DEFAULT_SETTINGS = {
   defaultCardHeight: 240,
   defaultCardColor: "default",
   showBackingFileOnHover: true,
+  cardRenderer: "obsidian",
   defaultEditMode: "live-preview",
   gridSize: 24,
   showGrid: true,
@@ -127,6 +128,12 @@ var WhiteboardSettingTab = class extends import_obsidian.PluginSettingTab {
     new import_obsidian.Setting(containerEl).setName("Default card color").addDropdown((dropdown) => {
       addColorOptions(dropdown).setValue(this.host.settings.defaultCardColor).onChange(async (value) => {
         this.host.settings.defaultCardColor = value;
+        await this.host.saveSettings();
+      });
+    });
+    new import_obsidian.Setting(containerEl).setName("Card renderer").setDesc("Use Obsidian embeds for note cards, or the legacy textarea renderer.").addDropdown((dropdown) => {
+      dropdown.addOption("obsidian", "Obsidian embed").addOption("legacy", "Legacy").setValue(this.host.settings.cardRenderer).onChange(async (value) => {
+        this.host.settings.cardRenderer = value;
         await this.host.saveSettings();
       });
     });
@@ -203,7 +210,7 @@ function addColorOptions(dropdown) {
 var VIEW_TYPE_WHITEBOARD = "whiteboard-view";
 
 // src/features/whiteboard/view.ts
-var import_obsidian6 = require("obsidian");
+var import_obsidian7 = require("obsidian");
 
 // src/features/whiteboard/layout.ts
 function snap(value, gridSize) {
@@ -401,11 +408,216 @@ function toCardColor(value) {
   return void 0;
 }
 
+// src/features/whiteboard/embedded-note-leaf.ts
+var import_obsidian3 = require("obsidian");
+var EmbeddedNoteLeafManager = class {
+  constructor(app) {
+    this.app = app;
+    this.mounted = /* @__PURE__ */ new Map();
+    this.pendingWrites = /* @__PURE__ */ new Map();
+  }
+  async mount(cardId, file, containerEl, ownerDocument, scope, mode) {
+    var _a;
+    this.remove(cardId);
+    await this.awaitPendingWrite(file.path);
+    try {
+      const rootSplit = this.createDetachedRootSplit(ownerDocument);
+      const leaf = this.app.workspace.createLeafInParent(rootSplit, 0);
+      await leaf.openFile(file, {
+        active: false,
+        state: { mode: mode === "preview" ? "preview" : "source" }
+      });
+      await ((_a = leaf.loadIfDeferred) == null ? void 0 : _a.call(leaf));
+      const rootEl = rootSplit.containerEl;
+      if (!rootEl || !containerEl.isConnected) {
+        leaf.detach();
+        return false;
+      }
+      rootEl.addClasses(["whiteboard-embedded-note-root", "mod-visible"]);
+      containerEl.appendChild(rootEl);
+      const mounted = {
+        cardId,
+        file,
+        rootSplit,
+        leaf,
+        containerEl,
+        mode
+      };
+      this.mounted.set(cardId, mounted);
+      this.prepareMountedLeaf(mounted);
+      scope.register(() => this.remove(cardId));
+      return true;
+    } catch (error) {
+      console.error("Failed to mount embedded note", error);
+      return false;
+    }
+  }
+  has(cardId) {
+    return this.mounted.has(cardId);
+  }
+  mountedCardIds() {
+    return Array.from(this.mounted.keys());
+  }
+  async setMode(cardId, mode, focus) {
+    var _a, _b;
+    const mounted = this.mounted.get(cardId);
+    if (!mounted) {
+      return false;
+    }
+    if (mode === "preview" && mounted.mode !== "preview") {
+      await this.flush(cardId);
+    }
+    if (mounted.mode !== mode) {
+      await mounted.leaf.setViewState({
+        type: "markdown",
+        state: {
+          file: mounted.file.path,
+          mode: mode === "preview" ? "preview" : "source"
+        },
+        active: false
+      });
+      await ((_b = (_a = mounted.leaf).loadIfDeferred) == null ? void 0 : _b.call(_a));
+      mounted.mode = mode;
+      this.prepareMountedLeaf(mounted);
+    }
+    if (focus && mode !== "preview") {
+      await this.focusEditor(mounted);
+    }
+    return true;
+  }
+  async flush(cardId) {
+    const mounted = this.mounted.get(cardId);
+    if (!mounted) {
+      return false;
+    }
+    return this.flushMounted(mounted);
+  }
+  async flushAll() {
+    for (const cardId of Array.from(this.mounted.keys())) {
+      await this.flush(cardId);
+    }
+    await this.awaitAllPendingWrites();
+  }
+  remove(cardId) {
+    var _a;
+    const mounted = this.mounted.get(cardId);
+    if (!mounted) {
+      return;
+    }
+    void this.flushMounted(mounted).catch((error) => {
+      console.error("Failed to save embedded note", error);
+    });
+    this.mounted.delete(cardId);
+    (_a = mounted.rootSplit.containerEl) == null ? void 0 : _a.detach();
+    mounted.leaf.detach();
+  }
+  purge() {
+    for (const cardId of Array.from(this.mounted.keys())) {
+      this.remove(cardId);
+    }
+  }
+  destroy() {
+    this.purge();
+  }
+  async flushMounted(mounted) {
+    const view = mounted.leaf.view;
+    if (!(view instanceof import_obsidian3.MarkdownView)) {
+      return false;
+    }
+    const content = view.getViewData();
+    if (typeof content !== "string") {
+      return false;
+    }
+    return this.saveContent(mounted.file, content);
+  }
+  async saveContent(file, content) {
+    var _a;
+    let wrote = false;
+    const path = file.path;
+    const previousWrite = (_a = this.pendingWrites.get(path)) != null ? _a : Promise.resolve();
+    const write = previousWrite.catch(() => void 0).then(async () => {
+      const current = await this.app.vault.read(file);
+      if (current !== content) {
+        await this.app.vault.modify(file, content);
+        wrote = true;
+      }
+    });
+    const tracked = write.finally(() => {
+      if (this.pendingWrites.get(path) === tracked) {
+        this.pendingWrites.delete(path);
+      }
+    });
+    this.pendingWrites.set(path, tracked);
+    await tracked;
+    return wrote;
+  }
+  async awaitPendingWrite(path) {
+    const pending = this.pendingWrites.get(path);
+    if (!pending) {
+      return;
+    }
+    try {
+      await pending;
+    } catch (error) {
+      console.error("Failed to save embedded note", error);
+    }
+  }
+  async awaitAllPendingWrites() {
+    await Promise.all(Array.from(this.pendingWrites.keys()).map((path) => this.awaitPendingWrite(path)));
+  }
+  createDetachedRootSplit(ownerDocument) {
+    var _a;
+    const Split = import_obsidian3.WorkspaceSplit;
+    const rootSplit = new Split(this.app.workspace, "vertical");
+    const workspace = this.app.workspace;
+    const appContainer = workspace.containerEl;
+    const root = appContainer && ownerDocument !== appContainer.ownerDocument ? (_a = workspace.floatingSplit) != null ? _a : workspace.rootSplit : workspace.rootSplit;
+    rootSplit.getRoot = () => root;
+    rootSplit.getContainer = () => {
+      var _a2, _b;
+      return (_b = (_a2 = root == null ? void 0 : root.getContainer) == null ? void 0 : _a2.call(root)) != null ? _b : this.app.workspace;
+    };
+    if (rootSplit.containerEl) {
+      rootSplit.containerEl.style.width = "100%";
+      rootSplit.containerEl.style.height = "100%";
+      rootSplit.containerEl.style.borderRadius = "inherit";
+      rootSplit.containerEl.style.overflow = "hidden";
+    }
+    return rootSplit;
+  }
+  prepareMountedLeaf(mounted) {
+    const rootEl = mounted.rootSplit.containerEl;
+    if (!rootEl) {
+      return;
+    }
+    rootEl.toggleClass("is-editing", mounted.mode !== "preview");
+    for (const element of Array.from(rootEl.querySelectorAll(".view-header, .inline-title"))) {
+      element.style.display = "none";
+    }
+  }
+  async focusEditor(mounted) {
+    var _a, _b, _c, _d, _e, _f, _g, _h;
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      const view = mounted.leaf.view;
+      if (view instanceof import_obsidian3.MarkdownView && view.editor) {
+        view.editor.focus();
+        const lastLine = (_b = (_a = view.editor).lastLine) == null ? void 0 : _b.call(_a);
+        if (typeof lastLine === "number") {
+          const ch = (_f = (_e = (_d = (_c = view.editor).getLine) == null ? void 0 : _d.call(_c, lastLine)) == null ? void 0 : _e.length) != null ? _f : 0;
+          (_h = (_g = view.editor).setCursor) == null ? void 0 : _h.call(_g, { line: lastLine, ch });
+        }
+        return;
+      }
+      await sleep(25);
+    }
+  }
+};
+
 // src/features/whiteboard/parser.ts
-var import_obsidian4 = require("obsidian");
+var import_obsidian5 = require("obsidian");
 
 // src/features/whiteboard/path.ts
-var import_obsidian3 = require("obsidian");
+var import_obsidian4 = require("obsidian");
 function parentPath(path) {
   const slash = path.lastIndexOf("/");
   return slash === -1 ? "" : path.slice(0, slash);
@@ -424,41 +636,41 @@ function whiteboardTitleFromPath(path) {
 }
 function joinVaultPath(...parts) {
   const joined = parts.filter((part) => part.length > 0).join("/").replace(/\/+/g, "/");
-  return (0, import_obsidian3.normalizePath)(joined);
+  return (0, import_obsidian4.normalizePath)(joined);
 }
 function pathWithoutMd(path) {
   return path.endsWith(".md") ? path.slice(0, -3) : path;
 }
 function getFile(app, path) {
   const abstractFile = app.vault.getAbstractFileByPath(path);
-  return abstractFile instanceof import_obsidian3.TFile ? abstractFile : null;
+  return abstractFile instanceof import_obsidian4.TFile ? abstractFile : null;
 }
 function getFolder(app, path) {
   if (path === "") {
     return app.vault.getRoot();
   }
   const abstractFile = app.vault.getAbstractFileByPath(path);
-  return abstractFile instanceof import_obsidian3.TFolder ? abstractFile : null;
+  return abstractFile instanceof import_obsidian4.TFolder ? abstractFile : null;
 }
 function isMarkdownFile(file) {
-  return file instanceof import_obsidian3.TFile && file.extension === "md";
+  return file instanceof import_obsidian4.TFile && file.extension === "md";
 }
 function isWhiteboardPath(path) {
   return path.endsWith(".whiteboard.md");
 }
 function isWhiteboardFile(file) {
-  return file instanceof import_obsidian3.TFile && isWhiteboardPath(file.path);
+  return file instanceof import_obsidian4.TFile && isWhiteboardPath(file.path);
 }
 function resolveWikiTarget(target, boardFolder) {
   const cleanTarget = target.split("#")[0].trim();
   const withExtension = cleanTarget.endsWith(".md") ? cleanTarget : `${cleanTarget}.md`;
   if (withExtension.includes("/")) {
-    return (0, import_obsidian3.normalizePath)(withExtension);
+    return (0, import_obsidian4.normalizePath)(withExtension);
   }
   return joinVaultPath(boardFolder, withExtension);
 }
 function pathToWikiTarget(path, boardFolder) {
-  const normalized = (0, import_obsidian3.normalizePath)(path);
+  const normalized = (0, import_obsidian4.normalizePath)(path);
   const folderPrefix = boardFolder.length > 0 ? `${boardFolder}/` : "";
   if (folderPrefix.length > 0 && normalized.startsWith(folderPrefix)) {
     return pathWithoutMd(normalized.slice(folderPrefix.length));
@@ -599,7 +811,7 @@ ${body}`;
 
 ${serializeLayoutBlock(model)}
 `;
-  const frontmatter = (0, import_obsidian4.stringifyYaml)(boardSettingsToFrontmatter(model.settings)).trimEnd();
+  const frontmatter = (0, import_obsidian5.stringifyYaml)(boardSettingsToFrontmatter(model.settings)).trimEnd();
   return `---
 ${frontmatter}
 ---
@@ -962,8 +1174,8 @@ function modelLinkFingerprint(model) {
 }
 
 // src/features/whiteboard/modals.ts
-var import_obsidian5 = require("obsidian");
-var TextInputModal = class extends import_obsidian5.Modal {
+var import_obsidian6 = require("obsidian");
+var TextInputModal = class extends import_obsidian6.Modal {
   constructor(app, title, placeholder, initialValue, onSubmit) {
     super(app);
     this.title = title;
@@ -975,7 +1187,7 @@ var TextInputModal = class extends import_obsidian5.Modal {
     const { contentEl } = this;
     contentEl.empty();
     contentEl.createEl("h2", { text: this.title });
-    new import_obsidian5.Setting(contentEl).setName(this.title).addText((text) => {
+    new import_obsidian6.Setting(contentEl).setName(this.title).addText((text) => {
       text.setPlaceholder(this.placeholder).setValue(this.value).onChange((value) => {
         this.value = value;
       });
@@ -988,7 +1200,7 @@ var TextInputModal = class extends import_obsidian5.Modal {
       text.inputEl.focus();
       text.inputEl.select();
     });
-    new import_obsidian5.Setting(contentEl).addButton((button) => {
+    new import_obsidian6.Setting(contentEl).addButton((button) => {
       button.setButtonText("Create").setCta().onClick(() => {
         void this.submit();
       });
@@ -1003,7 +1215,7 @@ var TextInputModal = class extends import_obsidian5.Modal {
     await this.onSubmit(value);
   }
 };
-var NotePathModal = class extends import_obsidian5.Modal {
+var NotePathModal = class extends import_obsidian6.Modal {
   constructor(app, onSubmit) {
     super(app);
     this.path = "";
@@ -1013,7 +1225,7 @@ var NotePathModal = class extends import_obsidian5.Modal {
     const { contentEl } = this;
     contentEl.empty();
     contentEl.createEl("h2", { text: "Add existing note" });
-    new import_obsidian5.Setting(contentEl).setName("Note path").setDesc("Enter a Markdown file path in the vault.").addText((text) => {
+    new import_obsidian6.Setting(contentEl).setName("Note path").setDesc("Enter a Markdown file path in the vault.").addText((text) => {
       text.setPlaceholder("Folder/Note.md").onChange((value) => {
         this.path = value.trim();
       });
@@ -1025,7 +1237,7 @@ var NotePathModal = class extends import_obsidian5.Modal {
       });
       text.inputEl.focus();
     });
-    new import_obsidian5.Setting(contentEl).addButton((button) => {
+    new import_obsidian6.Setting(contentEl).addButton((button) => {
       button.setButtonText("Add").setCta().onClick(() => {
         void this.submit();
       });
@@ -1046,7 +1258,7 @@ var NotePathModal = class extends import_obsidian5.Modal {
 };
 
 // src/features/whiteboard/view.ts
-var WhiteboardView = class extends import_obsidian6.ItemView {
+var WhiteboardView = class extends import_obsidian7.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.file = null;
@@ -1078,7 +1290,9 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
     this.wheelFrame = null;
     this.spaceDown = false;
     this.suppressNextContextMenu = false;
+    this.suppressNextEmbeddedEditCardId = null;
     this.plugin = plugin;
+    this.embeddedNoteLeaves = new EmbeddedNoteLeafManager(plugin.app);
     this.registerEvent(this.app.vault.on("modify", (file) => this.handleVaultModify(file)));
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.handleVaultRename(file, oldPath)));
     this.registerEvent(this.app.vault.on("delete", (file) => this.handleVaultDelete(file)));
@@ -1110,6 +1324,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
     await this.flushAllSaves();
     this.clearBoardDiskSyncTimer();
     this.unloadRenderScope();
+    this.embeddedNoteLeaves.destroy();
     this.contentEl.empty();
   }
   async loadFile(file) {
@@ -1135,7 +1350,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
   }
   handleVaultModify(file) {
     var _a;
-    if (!(file instanceof import_obsidian6.TFile) || !this.file || !this.model) {
+    if (!(file instanceof import_obsidian7.TFile) || !this.file || !this.model) {
       return;
     }
     if (file.path === this.file.path) {
@@ -1153,7 +1368,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
       return;
     }
     const newPath = file.path;
-    if (((_a = this.file) == null ? void 0 : _a.path) === oldPath && file instanceof import_obsidian6.TFile) {
+    if (((_a = this.file) == null ? void 0 : _a.path) === oldPath && file instanceof import_obsidian7.TFile) {
       this.file = file;
       this.model.filePath = file.path;
       this.model.folderPath = parentPath(file.path);
@@ -1239,7 +1454,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
       return;
     }
     if (this.model.cards.some((card2) => card2.path === file.path)) {
-      new import_obsidian6.Notice("Note is already on this whiteboard.");
+      new import_obsidian7.Notice("Note is already on this whiteboard.");
       return;
     }
     const existingIds = new Set(this.model.cards.map((card2) => card2.id));
@@ -1272,7 +1487,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
       return isMarkdownFile(file) && file.path !== ((_a = this.file) == null ? void 0 : _a.path);
     });
     if (candidates.length === 0) {
-      new import_obsidian6.Notice("Drop a Markdown note to add it to this whiteboard.");
+      new import_obsidian7.Notice("Drop a Markdown note to add it to this whiteboard.");
       return;
     }
     const existingByPath = new Map(this.model.cards.filter((card) => card.path).map((card) => [card.path, card]));
@@ -1321,7 +1536,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
     }
     if (added === 0) {
       this.applySelectionClasses();
-      new import_obsidian6.Notice("That note is already on this whiteboard.");
+      new import_obsidian7.Notice("That note is already on this whiteboard.");
       return;
     }
     await this.saveBoardNow();
@@ -1374,7 +1589,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
       return;
     }
     const folder = this.file.parent;
-    if (!(folder instanceof import_obsidian6.TFolder)) {
+    if (!(folder instanceof import_obsidian7.TFolder)) {
       return;
     }
     const existingPaths = new Set(this.model.cards.map((card) => card.path).filter((path) => !!path));
@@ -1403,7 +1618,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
       this.render();
     }
     if (showNotice) {
-      new import_obsidian6.Notice(added === 1 ? "Added 1 note." : `Added ${added} notes.`);
+      new import_obsidian7.Notice(added === 1 ? "Added 1 note." : `Added ${added} notes.`);
     }
   }
   async toggleAutoIncludeCurrentFolder() {
@@ -1483,7 +1698,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
       this.contentEl.createDiv({ cls: "whiteboard-empty", text: "Open a .whiteboard.md file." });
       return;
     }
-    const scope = new import_obsidian6.Component();
+    const scope = new import_obsidian7.Component();
     this.renderScope = scope;
     scope.load();
     this.rootEl = this.contentEl.createDiv({ cls: "whiteboard-root" });
@@ -1542,7 +1757,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
         "aria-label": label
       }
     });
-    (0, import_obsidian6.setIcon)(button, icon);
+    (0, import_obsidian7.setIcon)(button, icon);
     scope.registerDomEvent(button, "click", () => {
       void callback();
     });
@@ -1580,7 +1795,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
         this.renderNoteCard(scope, cardEl, card);
       }
       this.renderResizeHandles(scope, cardEl, card);
-      scope.registerDomEvent(cardEl, "pointerdown", (event) => this.handleCardPointerDown(event, card));
+      scope.registerDomEvent(cardEl, "pointerdown", (event) => this.handleCardPointerDown(event, card), { capture: true });
       scope.registerDomEvent(cardEl, "dblclick", () => {
         if (card.type === "whiteboard") {
           void this.openWhiteboardCard(card);
@@ -1643,7 +1858,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
       cls: "whiteboard-card-menu-button",
       attr: { type: "button", title: "Card menu", "aria-label": "Card menu" }
     });
-    (0, import_obsidian6.setIcon)(menuButton, "ellipsis-vertical");
+    (0, import_obsidian7.setIcon)(menuButton, "ellipsis-vertical");
     scope.registerDomEvent(menuButton, "click", (event) => {
       event.stopPropagation();
       this.showCardMenu(event, card);
@@ -1686,7 +1901,46 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
       content.createDiv({ cls: "whiteboard-card-missing", text: "The backing Markdown file is missing." });
       return;
     }
+    if (this.plugin.settings.cardRenderer === "obsidian") {
+      const host = content.createDiv({ cls: "whiteboard-card-embed whiteboard-card-scroll" });
+      scope.registerDomEvent(host, "click", (event) => {
+        if (this.suppressNextEmbeddedEditCardId === card.id) {
+          this.suppressNextEmbeddedEditCardId = null;
+          return;
+        }
+        if (this.activeEditorCardId !== card.id) {
+          event.stopPropagation();
+          void this.startEmbeddedNoteEditing(card, true);
+        }
+      }, { capture: true });
+      scope.registerDomEvent(host, "focusout", () => {
+        void this.embeddedNoteLeaves.flush(card.id);
+      });
+      void this.mountEmbeddedNoteCard(scope, content, host, card, file, note);
+      return;
+    }
     this.renderFallbackNoteCard(scope, content, card, note);
+  }
+  async mountEmbeddedNoteCard(scope, content, host, card, file, note) {
+    const mode = this.cardEditMode(card);
+    const mounted = await this.embeddedNoteLeaves.mount(card.id, file, host, this.contentEl.ownerDocument, scope, mode);
+    if (!mounted) {
+      host.remove();
+      this.renderFallbackNoteCard(scope, content, card, note);
+      return;
+    }
+    if (!host.isConnected) {
+      this.embeddedNoteLeaves.remove(card.id);
+      return;
+    }
+    await this.embeddedNoteLeaves.setMode(
+      card.id,
+      mode,
+      this.activeEditorCardId === card.id && mode !== "preview" && this.pendingFocusCardId === card.id
+    );
+    if (this.pendingFocusCardId === card.id) {
+      this.pendingFocusCardId = null;
+    }
   }
   renderFallbackNoteCard(scope, content, card, note) {
     if (this.activeEditorCardId === card.id) {
@@ -1698,7 +1952,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
     if (note.body.trim().length === 0) {
       preview.setText("Start writing...");
     } else {
-      void import_obsidian6.MarkdownRenderer.render(this.app, note.body, preview, note.path, scope);
+      void import_obsidian7.MarkdownRenderer.render(this.app, note.body, preview, note.path, scope);
     }
     scope.registerDomEvent(preview, "click", () => {
       this.activeEditorCardId = card.id;
@@ -1743,12 +1997,33 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
   setCardEditMode(card, mode, focus) {
     card.mode = mode;
     this.activeEditorCardId = mode === "preview" ? this.activeEditorCardId === card.id ? null : this.activeEditorCardId : card.id;
-    if (focus && mode !== "preview") {
+    if (this.embeddedNoteLeaves.has(card.id)) {
+      void this.embeddedNoteLeaves.setMode(card.id, mode, focus);
+    } else if (focus && mode !== "preview") {
       this.pendingFocusCardId = card.id;
     }
     this.applySelectionClasses();
     this.scheduleBoardSave();
-    this.render();
+    if (!this.embeddedNoteLeaves.has(card.id)) {
+      this.render();
+    }
+  }
+  async startEmbeddedNoteEditing(card, focus) {
+    if (!this.embeddedNoteLeaves.has(card.id)) {
+      this.activeEditorCardId = card.id;
+      card.mode = "live-preview";
+      this.pendingFocusCardId = focus ? card.id : null;
+      this.render();
+      return;
+    }
+    this.selectedCardId = card.id;
+    this.activeEditorCardId = card.id;
+    card.z = this.nextZ();
+    card.mode = card.mode === "source" ? "source" : "live-preview";
+    this.applyCardBox(card);
+    this.applySelectionClasses();
+    await this.embeddedNoteLeaves.setMode(card.id, card.mode, focus);
+    this.scheduleBoardSave();
   }
   registerSurfaceEvents(scope) {
     if (!this.rootEl || !this.viewportEl) {
@@ -1909,7 +2184,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
     if (fromSystemPath) {
       return fromSystemPath;
     }
-    const normalized = (0, import_obsidian6.normalizePath)(clean);
+    const normalized = (0, import_obsidian7.normalizePath)(clean);
     const exactFile = getFile(this.app, normalized);
     if (exactFile) {
       return exactFile.path;
@@ -1956,8 +2231,8 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
     if (!getBasePath) {
       return null;
     }
-    const basePath = (0, import_obsidian6.normalizePath)(getBasePath.call(this.app.vault.adapter));
-    const normalizedCandidate = (0, import_obsidian6.normalizePath)(candidate);
+    const basePath = (0, import_obsidian7.normalizePath)(getBasePath.call(this.app.vault.adapter));
+    const normalizedCandidate = (0, import_obsidian7.normalizePath)(candidate);
     if (normalizedCandidate === basePath) {
       return null;
     }
@@ -1965,7 +2240,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
     if (!normalizedCandidate.startsWith(prefix)) {
       return null;
     }
-    const vaultPath = (0, import_obsidian6.normalizePath)(normalizedCandidate.slice(prefix.length));
+    const vaultPath = (0, import_obsidian7.normalizePath)(normalizedCandidate.slice(prefix.length));
     const file = getFile(this.app, vaultPath);
     return file ? file.path : null;
   }
@@ -2018,7 +2293,9 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
       return;
     }
     const target = event.target instanceof HTMLElement ? event.target : null;
-    if (!target || isEditableTarget(target) || target.closest("button") || target.closest(".whiteboard-card-connector") || target.closest(".whiteboard-card-file-row")) {
+    const embeddedHost = target == null ? void 0 : target.closest(".whiteboard-card-embed");
+    const activeEmbeddedEditor = embeddedHost && this.activeEditorCardId === card.id;
+    if (!target || !embeddedHost && isEditableTarget(target) || target.closest("button") || target.closest(".whiteboard-card-file-name") || target.closest(".whiteboard-card-connector") || target.closest(".whiteboard-resize-handle") || activeEmbeddedEditor) {
       return;
     }
     this.selectedCardId = card.id;
@@ -2048,7 +2325,8 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
       startClientY: event.clientY,
       startX: card.x,
       startY: card.y,
-      moved: false
+      moved: false,
+      editOnClick: Boolean(embeddedHost)
     };
   }
   beginResize(event, card, handle) {
@@ -2136,6 +2414,20 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
       }
       return;
     }
+    if (dragState.kind === "move") {
+      const card = this.findCard(dragState.cardId);
+      if (dragState.moved) {
+        if (dragState.editOnClick) {
+          this.suppressNextEmbeddedEditCardId = dragState.cardId;
+        }
+        this.scheduleBoardSave();
+        return;
+      }
+      if (dragState.editOnClick && card) {
+        void this.startEmbeddedNoteEditing(card, true);
+        return;
+      }
+    }
     this.scheduleBoardSave();
   }
   handleKeyDown(event) {
@@ -2213,7 +2505,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
       return;
     }
     const point = this.screenToWorld(event.clientX, event.clientY);
-    const menu = new import_obsidian6.Menu();
+    const menu = new import_obsidian7.Menu();
     menu.addItem((item) => {
       item.setTitle("New note card").setIcon("square-pen").onClick(() => {
         void this.createNoteCardAt(point);
@@ -2239,7 +2531,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
   }
   showCardMenu(event, card) {
     this.selectedCardId = card.id;
-    const menu = new import_obsidian6.Menu();
+    const menu = new import_obsidian7.Menu();
     menu.addItem((item) => {
       item.setTitle(card.type === "whiteboard" ? "Open whiteboard" : "Open note").setIcon("external-link").onClick(() => {
         if (card.type === "whiteboard") {
@@ -2398,7 +2690,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
       return;
     }
     if (this.model.edges.some((edge) => edge.from === from && edge.to === card.id)) {
-      new import_obsidian6.Notice("Cards are already connected.");
+      new import_obsidian7.Notice("Cards are already connected.");
       this.render();
       return;
     }
@@ -2450,7 +2742,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
     if (card.type === "note" && card.path) {
       const note = this.notes.get(card.path);
       if (note && (note.defaults.width === void 0 || note.defaults.height === void 0)) {
-        await this.flushNoteSave(card.path);
+        await this.flushCardNote(card);
         await this.updateNoteCardDefaults(card.path, {
           width: size.width,
           height: size.height
@@ -2478,8 +2770,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
       return;
     }
     if (card.path) {
-      await this.flushNoteSave(card.path);
-      await this.reloadNote(card.path);
+      await this.flushCardNote(card);
     }
     this.model.cards = this.model.cards.filter((candidate) => candidate.id !== cardId);
     this.model.edges = this.model.edges.filter((edge) => edge.from !== cardId && edge.to !== cardId);
@@ -2707,7 +2998,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
     if (!card.path || card.type !== "note") {
       return;
     }
-    await this.flushNoteSave(card.path);
+    await this.flushCardNote(card);
     this.selectedCardId = card.id;
     this.renamingCardId = card.id;
     this.pendingRenameCardId = card.id;
@@ -2721,7 +3012,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
     if (!file) {
       return;
     }
-    await this.flushNoteSave(card.path);
+    await this.flushCardNote(card);
     const newPath = joinVaultPath(parentPath(card.path), `${sanitizeFileName(name)}.md`);
     if (newPath === card.path) {
       this.renamingCardId = null;
@@ -2730,7 +3021,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
       return;
     }
     if (this.app.vault.getAbstractFileByPath(newPath)) {
-      new import_obsidian6.Notice("A file with that name already exists.");
+      new import_obsidian7.Notice("A file with that name already exists.");
       this.renamingCardId = null;
       this.pendingRenameCardId = null;
       this.render();
@@ -2762,7 +3053,7 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
     if (this.activeEditorCardId) {
       const card = this.findCard(this.activeEditorCardId);
       if (card == null ? void 0 : card.path) {
-        await this.flushNoteSave(card.path);
+        await this.flushCardNote(card);
       }
     }
     const hadState = this.selectedCardId || this.activeEditorCardId || this.pendingEdgeFromId || this.renamingCardId;
@@ -2779,11 +3070,22 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
     if (this.activeEditorCardId) {
       const card = this.findCard(this.activeEditorCardId);
       if (card == null ? void 0 : card.path) {
-        await this.flushNoteSave(card.path);
+        await this.flushCardNote(card);
       }
     }
     this.activeEditorCardId = null;
     this.render();
+  }
+  async flushCardNote(card) {
+    if (!card.path) {
+      return;
+    }
+    if (this.embeddedNoteLeaves.has(card.id)) {
+      await this.embeddedNoteLeaves.flush(card.id);
+      await this.reloadNote(card.path);
+      return;
+    }
+    await this.flushNoteSave(card.path);
   }
   scheduleNoteSave(path) {
     const oldTimer = this.noteSaveTimers.get(path);
@@ -2899,13 +3201,25 @@ var WhiteboardView = class extends import_obsidian6.ItemView {
   }
   async flushAllSaves() {
     this.captureActiveEditorDraft();
+    await this.embeddedNoteLeaves.flushAll();
+    const embeddedPaths = /* @__PURE__ */ new Set();
+    for (const cardId of this.embeddedNoteLeaves.mountedCardIds()) {
+      const card = this.findCard(cardId);
+      if (card == null ? void 0 : card.path) {
+        embeddedPaths.add(card.path);
+        await this.reloadNote(card.path);
+      }
+    }
     const paths = new Set(this.noteSaveTimers.keys());
     for (const path of this.noteSaveChains.keys()) {
       paths.add(path);
     }
+    for (const path of embeddedPaths) {
+      paths.delete(path);
+    }
     if (this.activeEditorCardId) {
       const activeCard = this.findCard(this.activeEditorCardId);
-      if (activeCard == null ? void 0 : activeCard.path) {
+      if ((activeCard == null ? void 0 : activeCard.path) && !this.embeddedNoteLeaves.has(activeCard.id)) {
         paths.add(activeCard.path);
       }
     }
@@ -3097,7 +3411,7 @@ function createSvgElement(owner, tag) {
 }
 
 // src/main.ts
-var WhiteboardPlugin = class extends import_obsidian7.Plugin {
+var WhiteboardPlugin = class extends import_obsidian8.Plugin {
   constructor() {
     super(...arguments);
     this.settings = { ...DEFAULT_SETTINGS };
@@ -3154,7 +3468,7 @@ var WhiteboardPlugin = class extends import_obsidian7.Plugin {
   registerWhiteboardFileOpenPatch() {
     const plugin = this;
     this.register(
-      around(import_obsidian7.WorkspaceLeaf.prototype, {
+      around(import_obsidian8.WorkspaceLeaf.prototype, {
         detach(next) {
           return function() {
             plugin.clearLeafModes(this);
@@ -3185,7 +3499,7 @@ var WhiteboardPlugin = class extends import_obsidian7.Plugin {
   }
   async openWhiteboardFile(file) {
     if (!isWhiteboardPath(file.path)) {
-      new import_obsidian7.Notice("That file is not a whiteboard.");
+      new import_obsidian8.Notice("That file is not a whiteboard.");
       return;
     }
     const existingLeaf = this.findRootWhiteboardLeafForPath(file.path);
@@ -3438,7 +3752,7 @@ var WhiteboardPlugin = class extends import_obsidian7.Plugin {
   registerFileMenu() {
     this.registerEvent(
       this.app.workspace.on("file-menu", (menu, file) => {
-        if (file instanceof import_obsidian7.TFolder) {
+        if (file instanceof import_obsidian8.TFolder) {
           menu.addItem((item) => {
             item.setTitle("Create/open whiteboard").setIcon("layout-dashboard").onClick(() => {
               void this.createOrOpenWhiteboardForFolder(file.path);
@@ -3451,7 +3765,7 @@ var WhiteboardPlugin = class extends import_obsidian7.Plugin {
           });
           return;
         }
-        if (!(file instanceof import_obsidian7.TFile)) {
+        if (!(file instanceof import_obsidian8.TFile)) {
           return;
         }
         if (isWhiteboardFile(file)) {
@@ -3646,7 +3960,7 @@ var WhiteboardPlugin = class extends import_obsidian7.Plugin {
         continue;
       }
       const icon = title.createSpan({ cls: "whiteboard-file-explorer-icon" });
-      (0, import_obsidian7.setIcon)(icon, "layout-dashboard");
+      (0, import_obsidian8.setIcon)(icon, "layout-dashboard");
       title.prepend(icon);
     }
   }

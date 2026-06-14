@@ -458,7 +458,7 @@ var EmbeddedNoteLeafManager = class {
   mountedCardIds() {
     return Array.from(this.mounted.keys());
   }
-  async setMode(cardId, mode, focus) {
+  async setMode(cardId, mode, focus, focusPoint) {
     var _a, _b;
     const mounted = this.mounted.get(cardId);
     if (!mounted) {
@@ -481,8 +481,17 @@ var EmbeddedNoteLeafManager = class {
       this.prepareMountedLeaf(mounted);
     }
     if (focus && mode !== "preview") {
-      await this.focusEditor(mounted);
+      await this.focusEditor(mounted, focusPoint);
     }
+    return true;
+  }
+  blur(cardId) {
+    const mounted = this.mounted.get(cardId);
+    const view = mounted == null ? void 0 : mounted.leaf.view;
+    if (!(view instanceof import_obsidian3.MarkdownView) || !view.editor) {
+      return false;
+    }
+    view.editor.blur();
     return true;
   }
   async flush(cardId) {
@@ -595,21 +604,25 @@ var EmbeddedNoteLeafManager = class {
       element.style.display = "none";
     }
   }
-  async focusEditor(mounted) {
-    var _a, _b, _c, _d, _e, _f, _g, _h;
+  async focusEditor(mounted, focusPoint) {
     for (let attempt = 0; attempt < 30; attempt += 1) {
       const view = mounted.leaf.view;
       if (view instanceof import_obsidian3.MarkdownView && view.editor) {
         view.editor.focus();
-        const lastLine = (_b = (_a = view.editor).lastLine) == null ? void 0 : _b.call(_a);
-        if (typeof lastLine === "number") {
-          const ch = (_f = (_e = (_d = (_c = view.editor).getLine) == null ? void 0 : _d.call(_c, lastLine)) == null ? void 0 : _e.length) != null ? _f : 0;
-          (_h = (_g = view.editor).setCursor) == null ? void 0 : _h.call(_g, { line: lastLine, ch });
+        const offset = focusPoint ? this.editorOffsetAtPoint(view, focusPoint) : null;
+        if (typeof offset === "number") {
+          view.editor.setCursor(view.editor.offsetToPos(offset));
         }
         return;
       }
       await sleep(25);
     }
+  }
+  editorOffsetAtPoint(view, focusPoint) {
+    var _a;
+    const cm = view.editor.cm;
+    const offset = (_a = cm == null ? void 0 : cm.posAtCoords) == null ? void 0 : _a.call(cm, { x: focusPoint.clientX, y: focusPoint.clientY }, false);
+    return typeof offset === "number" && Number.isFinite(offset) ? offset : null;
   }
 };
 
@@ -1275,6 +1288,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.selectedCardIds = /* @__PURE__ */ new Set();
     this.activeEditorCardId = null;
     this.pendingFocusCardId = null;
+    this.pendingFocusPoint = null;
     this.renamingCardId = null;
     this.pendingRenameCardId = null;
     this.pendingEdgeFromId = null;
@@ -1933,10 +1947,12 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     await this.embeddedNoteLeaves.setMode(
       card.id,
       mode,
-      this.activeEditorCardId === card.id && mode !== "preview" && this.pendingFocusCardId === card.id
+      this.activeEditorCardId === card.id && mode !== "preview" && this.pendingFocusCardId === card.id,
+      this.pendingFocusCardId === card.id ? this.pendingFocusPoint : null
     );
     if (this.pendingFocusCardId === card.id) {
       this.pendingFocusCardId = null;
+      this.pendingFocusPoint = null;
     }
   }
   renderFallbackNoteCard(scope, content, card, note) {
@@ -1992,9 +2008,11 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     } else if (this.mountingEmbeddedCardIds.has(card.id)) {
       if (focus && mode !== "preview") {
         this.pendingFocusCardId = card.id;
+        this.pendingFocusPoint = null;
       }
     } else if (focus && mode !== "preview") {
       this.pendingFocusCardId = card.id;
+      this.pendingFocusPoint = null;
     }
     this.applySelectionClasses();
     this.scheduleBoardSave();
@@ -2002,7 +2020,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       this.render();
     }
   }
-  async startEmbeddedNoteEditing(card, focus) {
+  async startEmbeddedNoteEditing(card, focus, focusPoint) {
     this.selectedCardId = card.id;
     this.activeEditorCardId = card.id;
     card.z = this.nextZ();
@@ -2011,15 +2029,17 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.applySelectionClasses();
     if (this.mountingEmbeddedCardIds.has(card.id)) {
       this.pendingFocusCardId = focus ? card.id : null;
+      this.pendingFocusPoint = focus ? focusPoint != null ? focusPoint : null : null;
       this.scheduleBoardSave();
       return;
     }
     if (!this.embeddedNoteLeaves.has(card.id)) {
       this.pendingFocusCardId = focus ? card.id : null;
+      this.pendingFocusPoint = focus ? focusPoint != null ? focusPoint : null : null;
       this.render();
       return;
     }
-    await this.embeddedNoteLeaves.setMode(card.id, card.mode, focus);
+    await this.embeddedNoteLeaves.setMode(card.id, card.mode, focus, focusPoint);
     this.scheduleBoardSave();
   }
   registerSurfaceEvents(scope) {
@@ -2497,7 +2517,10 @@ var WhiteboardView = class extends import_obsidian7.FileView {
         return;
       }
       if (dragState.editOnClick && card) {
-        void this.startEmbeddedNoteEditing(card, true);
+        void this.startEmbeddedNoteEditing(card, true, {
+          clientX: dragState.startClientX,
+          clientY: dragState.startClientY
+        });
         return;
       }
       if (card) {
@@ -3165,6 +3188,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       if (card == null ? void 0 : card.path) {
         await this.flushCardNote(card);
       }
+      this.embeddedNoteLeaves.blur(this.activeEditorCardId);
     }
     const hadState = this.selectedCardIds.size > 0 || this.activeEditorCardId || this.pendingEdgeFromId || this.renamingCardId;
     this.selectedCardIds.clear();
@@ -3172,6 +3196,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.pendingEdgeFromId = null;
     this.renamingCardId = null;
     this.pendingRenameCardId = null;
+    this.pendingFocusPoint = null;
     if (hadState) {
       if (shouldRender) {
         this.render();
@@ -3188,8 +3213,10 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       if (card == null ? void 0 : card.path) {
         await this.flushCardNote(card);
       }
+      this.embeddedNoteLeaves.blur(activeCardId);
     }
     this.activeEditorCardId = null;
+    this.pendingFocusPoint = null;
     if (shouldRender) {
       this.render();
     } else {

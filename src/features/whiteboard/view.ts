@@ -16,7 +16,7 @@ import type { CardColor, NoteDocument, ViewportState, WhiteboardCard, Whiteboard
 import { VIEW_TYPE_WHITEBOARD } from "../../types";
 import { boardBounds, cardSize, findOpenPosition, snapPoint, snapSize, type Point, type Size } from "./layout";
 import { parseNoteDocument, serializeNoteDocument } from "./markdown";
-import { EmbeddedNoteLeafManager } from "./embedded-note-leaf";
+import { EmbeddedNoteLeafManager, type EmbeddedNoteFocusPoint } from "./embedded-note-leaf";
 import { createEmptyWhiteboardContent, parseWhiteboard, serializeWhiteboard, syncModelLinksFromWhiteboardMarkdown } from "./parser";
 import {
   basename,
@@ -113,6 +113,7 @@ export class WhiteboardView extends FileView {
   private selectedCardIds = new Set<string>();
   private activeEditorCardId: string | null = null;
   private pendingFocusCardId: string | null = null;
+  private pendingFocusPoint: EmbeddedNoteFocusPoint | null = null;
   private renamingCardId: string | null = null;
   private pendingRenameCardId: string | null = null;
   private pendingEdgeFromId: string | null = null;
@@ -864,10 +865,12 @@ export class WhiteboardView extends FileView {
     await this.embeddedNoteLeaves.setMode(
       card.id,
       mode,
-      this.activeEditorCardId === card.id && mode !== "preview" && this.pendingFocusCardId === card.id
+      this.activeEditorCardId === card.id && mode !== "preview" && this.pendingFocusCardId === card.id,
+      this.pendingFocusCardId === card.id ? this.pendingFocusPoint : null
     );
     if (this.pendingFocusCardId === card.id) {
       this.pendingFocusCardId = null;
+      this.pendingFocusPoint = null;
     }
   }
 
@@ -927,9 +930,11 @@ export class WhiteboardView extends FileView {
     } else if (this.mountingEmbeddedCardIds.has(card.id)) {
       if (focus && mode !== "preview") {
         this.pendingFocusCardId = card.id;
+        this.pendingFocusPoint = null;
       }
     } else if (focus && mode !== "preview") {
       this.pendingFocusCardId = card.id;
+      this.pendingFocusPoint = null;
     }
     this.applySelectionClasses();
     this.scheduleBoardSave();
@@ -938,7 +943,7 @@ export class WhiteboardView extends FileView {
     }
   }
 
-  private async startEmbeddedNoteEditing(card: WhiteboardCard, focus: boolean): Promise<void> {
+  private async startEmbeddedNoteEditing(card: WhiteboardCard, focus: boolean, focusPoint?: EmbeddedNoteFocusPoint | null): Promise<void> {
     this.selectedCardId = card.id;
     this.activeEditorCardId = card.id;
     card.z = this.nextZ();
@@ -948,17 +953,19 @@ export class WhiteboardView extends FileView {
 
     if (this.mountingEmbeddedCardIds.has(card.id)) {
       this.pendingFocusCardId = focus ? card.id : null;
+      this.pendingFocusPoint = focus ? focusPoint ?? null : null;
       this.scheduleBoardSave();
       return;
     }
 
     if (!this.embeddedNoteLeaves.has(card.id)) {
       this.pendingFocusCardId = focus ? card.id : null;
+      this.pendingFocusPoint = focus ? focusPoint ?? null : null;
       this.render();
       return;
     }
 
-    await this.embeddedNoteLeaves.setMode(card.id, card.mode, focus);
+    await this.embeddedNoteLeaves.setMode(card.id, card.mode, focus, focusPoint);
     this.scheduleBoardSave();
   }
 
@@ -1509,7 +1516,10 @@ export class WhiteboardView extends FileView {
         return;
       }
       if (dragState.editOnClick && card) {
-        void this.startEmbeddedNoteEditing(card, true);
+        void this.startEmbeddedNoteEditing(card, true, {
+          clientX: dragState.startClientX,
+          clientY: dragState.startClientY
+        });
         return;
       }
       if (card) {
@@ -2265,6 +2275,7 @@ export class WhiteboardView extends FileView {
       if (card?.path) {
         await this.flushCardNote(card);
       }
+      this.embeddedNoteLeaves.blur(this.activeEditorCardId);
     }
     const hadState = this.selectedCardIds.size > 0 || this.activeEditorCardId || this.pendingEdgeFromId || this.renamingCardId;
     this.selectedCardIds.clear();
@@ -2272,6 +2283,7 @@ export class WhiteboardView extends FileView {
     this.pendingEdgeFromId = null;
     this.renamingCardId = null;
     this.pendingRenameCardId = null;
+    this.pendingFocusPoint = null;
     if (hadState) {
       if (shouldRender) {
         this.render();
@@ -2289,8 +2301,10 @@ export class WhiteboardView extends FileView {
       if (card?.path) {
         await this.flushCardNote(card);
       }
+      this.embeddedNoteLeaves.blur(activeCardId);
     }
     this.activeEditorCardId = null;
+    this.pendingFocusPoint = null;
     if (shouldRender) {
       this.render();
     } else {

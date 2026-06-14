@@ -1,6 +1,10 @@
 import { App, Component, MarkdownView, TFile, WorkspaceLeaf, WorkspaceSplit } from "obsidian";
 
 export type EmbeddedNoteMode = "live-preview" | "source" | "preview";
+export interface EmbeddedNoteFocusPoint {
+  clientX: number;
+  clientY: number;
+}
 
 type ConstructableWorkspaceSplit = new (workspace: App["workspace"], direction: string) => WorkspaceSplit;
 
@@ -80,7 +84,7 @@ export class EmbeddedNoteLeafManager {
     return Array.from(this.mounted.keys());
   }
 
-  async setMode(cardId: string, mode: EmbeddedNoteMode, focus: boolean): Promise<boolean> {
+  async setMode(cardId: string, mode: EmbeddedNoteMode, focus: boolean, focusPoint?: EmbeddedNoteFocusPoint | null): Promise<boolean> {
     const mounted = this.mounted.get(cardId);
     if (!mounted) {
       return false;
@@ -105,8 +109,18 @@ export class EmbeddedNoteLeafManager {
     }
 
     if (focus && mode !== "preview") {
-      await this.focusEditor(mounted);
+      await this.focusEditor(mounted, focusPoint);
     }
+    return true;
+  }
+
+  blur(cardId: string): boolean {
+    const mounted = this.mounted.get(cardId);
+    const view = mounted?.leaf.view;
+    if (!(view instanceof MarkdownView) || !view.editor) {
+      return false;
+    }
+    view.editor.blur();
     return true;
   }
 
@@ -233,19 +247,24 @@ export class EmbeddedNoteLeafManager {
     }
   }
 
-  private async focusEditor(mounted: MountedNoteLeaf): Promise<void> {
+  private async focusEditor(mounted: MountedNoteLeaf, focusPoint?: EmbeddedNoteFocusPoint | null): Promise<void> {
     for (let attempt = 0; attempt < 30; attempt += 1) {
       const view = mounted.leaf.view;
       if (view instanceof MarkdownView && view.editor) {
         view.editor.focus();
-        const lastLine = view.editor.lastLine?.();
-        if (typeof lastLine === "number") {
-          const ch = view.editor.getLine?.(lastLine)?.length ?? 0;
-          view.editor.setCursor?.({ line: lastLine, ch });
+        const offset = focusPoint ? this.editorOffsetAtPoint(view, focusPoint) : null;
+        if (typeof offset === "number") {
+          view.editor.setCursor(view.editor.offsetToPos(offset));
         }
         return;
       }
       await sleep(25);
     }
+  }
+
+  private editorOffsetAtPoint(view: MarkdownView, focusPoint: EmbeddedNoteFocusPoint): number | null {
+    const cm = (view.editor as { cm?: { posAtCoords?: (coords: { x: number; y: number }, precise?: boolean) => number | null } }).cm;
+    const offset = cm?.posAtCoords?.({ x: focusPoint.clientX, y: focusPoint.clientY }, false);
+    return typeof offset === "number" && Number.isFinite(offset) ? offset : null;
   }
 }

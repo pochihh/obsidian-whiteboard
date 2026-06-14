@@ -112,6 +112,22 @@
   pointer-events: none;
 }
 
+.whiteboard-selection-box {
+  position: absolute;
+  z-index: 2147483000;
+  width: var(--whiteboard-selection-width, 0);
+  height: var(--whiteboard-selection-height, 0);
+  transform: translate3d(var(--whiteboard-selection-x, 0), var(--whiteboard-selection-y, 0), 0);
+  border: 1px solid var(--interactive-accent);
+  background: color-mix(in srgb, var(--interactive-accent) 12%, transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.whiteboard-selection-box.is-visible {
+  opacity: 1;
+}
+
 .whiteboard-edge {
   fill: none;
   stroke: var(--interactive-accent);

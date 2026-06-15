@@ -1,7 +1,9 @@
 import {
   Component,
   FileView,
+  type MarkdownFileInfo,
   MarkdownRenderer,
+  MarkdownView,
   Menu,
   Notice,
   normalizePath,
@@ -84,7 +86,7 @@ type DragState =
     };
 
 type ResizeHandle = "n" | "ne" | "e" | "se" | "s" | "sw" | "w" | "nw";
-type CardEditMode = "live-preview" | "source" | "preview";
+type CardEditMode = "live-preview" | "source";
 
 interface RenderedEdge {
   from: string;
@@ -110,6 +112,7 @@ export class WhiteboardView extends FileView {
   private edgeSvgEl: SVGSVGElement | null = null;
   private selectionBoxEl: HTMLElement | null = null;
   private cardElements = new Map<string, HTMLElement>();
+  private cardChromeScopes = new Map<string, Component>();
   private selectedCardIds = new Set<string>();
   private activeEditorCardId: string | null = null;
   private pendingFocusCardId: string | null = null;
@@ -123,11 +126,15 @@ export class WhiteboardView extends FileView {
   private noteSaveTimers = new Map<string, number>();
   private noteDraftVersions = new Map<string, number>();
   private noteSaveChains = new Map<string, Promise<void>>();
+  private localNoteMetadataWriteVersions = new Map<string, number>();
+  private localNoteMetadataWriteVersion = 0;
   private boardDiskSyncTimer: number | null = null;
   private pendingWheelPan = { x: 0, y: 0 };
   private pendingWheelZoomDelta = 0;
   private pendingWheelZoomPoint: { x: number; y: number } | null = null;
   private wheelFrame: number | null = null;
+  private activeMenu: Menu | null = null;
+  private activeMenuCleanup: (() => void) | null = null;
   private spaceDown = false;
   private suppressNextContextMenu = false;
 
@@ -138,6 +145,7 @@ export class WhiteboardView extends FileView {
     this.registerEvent(this.app.vault.on("modify", (file) => this.handleVaultModify(file)));
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.handleVaultRename(file, oldPath)));
     this.registerEvent(this.app.vault.on("delete", (file) => this.handleVaultDelete(file)));
+    this.registerEvent(this.app.workspace.on("editor-menu", (menu, _editor, info) => this.handleEmbeddedEditorMenu(menu, info)));
   }
 
   private get selectedCardId(): string | null {
@@ -174,6 +182,7 @@ export class WhiteboardView extends FileView {
   async onClose(): Promise<void> {
     await this.flushAllSaves();
     this.clearBoardDiskSyncTimer();
+    this.closeActiveMenu();
     this.unloadRenderScope();
     this.embeddedNoteLeaves.destroy();
     this.contentEl.empty();
@@ -214,8 +223,19 @@ export class WhiteboardView extends FileView {
       return;
     }
 
+    const cardPathChanged = this.model.cards.some((card) => card.path === file.path && card.type === "note");
+    if (!cardPathChanged) {
+      return;
+    }
+
+    if (this.localNoteMetadataWriteVersions.has(file.path)) {
+      this.localNoteMetadataWriteVersions.delete(file.path);
+      void this.reloadNote(file.path).then(() => this.refreshCardsForPath(file.path));
+      return;
+    }
+
     const activePath = this.activeEditorCardId ? this.findCard(this.activeEditorCardId)?.path : null;
-    if (file.path !== activePath && this.model.cards.some((card) => card.path === file.path && card.type === "note")) {
+    if (file.path !== activePath) {
       void this.reloadNote(file.path).then(() => this.render());
     }
   }
@@ -234,6 +254,7 @@ export class WhiteboardView extends FileView {
     }
 
     let changed = false;
+    const renamedCardIds: string[] = [];
     for (const card of this.model.cards) {
       const renamedPath = this.renamedPath(card.path, oldPath, newPath);
       if (!renamedPath) {
@@ -246,12 +267,20 @@ export class WhiteboardView extends FileView {
       card.type = isWhiteboardPath(renamedPath) ? "whiteboard" : "note";
       card.missing = false;
       changed = true;
+      renamedCardIds.push(card.id);
     }
 
     if (changed) {
       this.normalizeSelectionAfterModelSync();
       this.scheduleBoardSave();
-      this.render();
+      if (this.renamingCardId && renamedCardIds.length === 1 && renamedCardIds[0] === this.renamingCardId) {
+        const renamedCard = this.findCard(this.renamingCardId);
+        if (renamedCard) {
+          this.refreshCardChrome(renamedCard);
+        }
+      } else {
+        this.render();
+      }
     }
   }
 
@@ -313,7 +342,7 @@ export class WhiteboardView extends FileView {
     this.pendingFocusCardId = card.id;
     this.notes.set(notePath, parseNoteDocument(notePath, await this.app.vault.read(noteFile)));
     await this.saveBoardNow();
-    this.render();
+    this.renderNewCards([card]);
   }
 
   async addExistingFileCard(file: TFile, point?: Point): Promise<void> {
@@ -341,7 +370,7 @@ export class WhiteboardView extends FileView {
     this.notes.set(file.path, parseNoteDocument(file.path, await this.app.vault.read(file)));
     this.selectedCardId = card.id;
     await this.saveBoardNow();
-    this.render();
+    this.renderNewCards([card]);
   }
 
   async addDroppedFileCards(files: TFile[], point: Point): Promise<void> {
@@ -366,6 +395,7 @@ export class WhiteboardView extends FileView {
     const seen = new Set<string>();
     let added = 0;
     let selectedCardId: string | null = null;
+    const addedCards: WhiteboardCard[] = [];
 
     for (const file of candidates) {
       if (seen.has(file.path)) {
@@ -398,6 +428,7 @@ export class WhiteboardView extends FileView {
       };
 
       this.model.cards.push(card);
+      addedCards.push(card);
       if (card.type === "note") {
         this.notes.set(file.path, parseNoteDocument(file.path, await this.app.vault.read(file)));
       }
@@ -418,7 +449,7 @@ export class WhiteboardView extends FileView {
     }
 
     await this.saveBoardNow();
-    this.render();
+    this.renderNewCards(addedCards);
   }
 
   openAddExistingNoteModal(): void {
@@ -457,7 +488,7 @@ export class WhiteboardView extends FileView {
 
     const existingIds = new Set(this.model.cards.map((card) => card.id));
     const position = snapPoint(point ?? findOpenPosition(this.model.cards, this.model.settings, this.model.viewport), this.model.settings, true);
-    this.model.cards.push({
+    const card: WhiteboardCard = {
       id: makeCardId(boardFile.path, existingIds),
       type: "whiteboard",
       path: boardFile.path,
@@ -465,9 +496,10 @@ export class WhiteboardView extends FileView {
       x: position.x,
       y: position.y,
       z: this.nextZ()
-    });
+    };
+    this.model.cards.push(card);
     await this.saveBoardNow();
-    this.render();
+    this.renderNewCards([card]);
   }
 
   async autoAddFolderNotes(showNotice = true): Promise<void> {
@@ -486,20 +518,23 @@ export class WhiteboardView extends FileView {
       .sort((a, b) => a.path.localeCompare(b.path));
 
     let added = 0;
+    const addedCards: WhiteboardCard[] = [];
     const existingIds = new Set(this.model.cards.map((card) => card.id));
     for (const candidate of candidates) {
       if (existingPaths.has(candidate.path)) {
         continue;
       }
       const position = findOpenPosition(this.model.cards, this.model.settings, this.model.viewport);
-      this.model.cards.push({
+      const card: WhiteboardCard = {
         id: makeCardId(candidate.path, existingIds),
         type: "note",
         path: candidate.path,
         x: position.x,
         y: position.y,
         z: this.nextZ()
-      });
+      };
+      this.model.cards.push(card);
+      addedCards.push(card);
       this.notes.set(candidate.path, parseNoteDocument(candidate.path, await this.app.vault.read(candidate)));
       existingPaths.add(candidate.path);
       added += 1;
@@ -507,7 +542,7 @@ export class WhiteboardView extends FileView {
 
     if (added > 0) {
       await this.saveBoardNow();
-      this.render();
+      this.renderNewCards(addedCards);
     }
 
     if (showNotice) {
@@ -678,47 +713,107 @@ export class WhiteboardView extends FileView {
     this.cardElements.clear();
     const sortedCards = [...this.model.cards].sort((a, b) => a.z - b.z);
     for (const card of sortedCards) {
-      const cardEl = this.cardLayerEl.createDiv({ cls: "whiteboard-card" });
-      cardEl.setAttr("data-card-id", card.id);
-      cardEl.setAttr("data-color", this.resolveCardColor(card));
-      cardEl.toggleClass("is-selected", this.isCardSelected(card.id));
-      cardEl.toggleClass("is-editing", card.id === this.activeEditorCardId);
-      cardEl.toggleClass("is-edge-source", card.id === this.pendingEdgeFromId);
-      this.cardElements.set(card.id, cardEl);
-      this.applyCardBox(card, cardEl);
-
-      const fileRow = cardEl.createDiv({ cls: "whiteboard-card-file-row" });
-      this.renderCardChrome(scope, fileRow, card);
-
-      const connectLeft = cardEl.createDiv({ cls: "whiteboard-card-connector whiteboard-card-connector-left", attr: { title: "Connect card" } });
-      const connectRight = cardEl.createDiv({ cls: "whiteboard-card-connector whiteboard-card-connector-right", attr: { title: "Connect card" } });
-      scope.registerDomEvent(connectLeft, "click", (event) => {
-        event.stopPropagation();
-        void this.handleConnectorClick(card);
-      });
-      scope.registerDomEvent(connectRight, "click", (event) => {
-        event.stopPropagation();
-        void this.handleConnectorClick(card);
-      });
-
-      if (card.type === "whiteboard") {
-        this.renderWhiteboardCard(scope, cardEl, card);
-      } else {
-        this.renderNoteCard(scope, cardEl, card);
-      }
-
-      this.renderResizeHandles(scope, cardEl, card);
-
-      scope.registerDomEvent(cardEl, "pointerdown", (event) => this.handleCardPointerDown(event, card), { capture: true });
-      scope.registerDomEvent(cardEl, "contextmenu", (event) => this.handleCardContextMenu(event, card));
-      scope.registerDomEvent(cardEl, "dblclick", () => {
-        if (card.type === "whiteboard") {
-          void this.openWhiteboardCard(card);
-        }
-      });
+      this.renderCard(scope, card);
     }
 
     this.focusPendingEditor();
+    this.focusPendingRenameInput();
+  }
+
+  private renderNewCards(cards: WhiteboardCard[]): void {
+    if (cards.length === 0) {
+      this.applySelectionClasses();
+      this.updateToolbarControls();
+      return;
+    }
+    if (!this.model || !this.renderScope || !this.cardLayerEl) {
+      this.render();
+      return;
+    }
+
+    const missingCards = cards.filter((card) => !this.cardElements.has(card.id));
+    if (missingCards.length !== cards.length) {
+      this.applySelectionClasses();
+      this.updateToolbarControls();
+      return;
+    }
+
+    for (const card of [...missingCards].sort((a, b) => a.z - b.z)) {
+      this.renderCard(this.renderScope, card);
+    }
+    this.renderEdges();
+    this.applySelectionClasses();
+    this.updateToolbarControls();
+    this.focusPendingEditor();
+    this.focusPendingRenameInput();
+  }
+
+  private renderCard(scope: Component, card: WhiteboardCard): void {
+    if (!this.cardLayerEl) {
+      return;
+    }
+
+    const cardEl = this.cardLayerEl.createDiv({ cls: "whiteboard-card" });
+    cardEl.setAttr("data-card-id", card.id);
+    cardEl.setAttr("data-color", this.resolveCardColor(card));
+    cardEl.toggleClass("is-selected", this.isCardSelected(card.id));
+    cardEl.toggleClass("is-editing", card.id === this.activeEditorCardId);
+    cardEl.toggleClass("is-edge-source", card.id === this.pendingEdgeFromId);
+    this.cardElements.set(card.id, cardEl);
+    this.applyCardBox(card, cardEl);
+
+    const chromeScope = this.createCardChromeScope(scope, card.id);
+    const fileRow = cardEl.createDiv({ cls: "whiteboard-card-file-row" });
+    this.renderCardChrome(chromeScope, fileRow, card);
+    this.renderCardMenuButton(chromeScope, cardEl, card);
+
+    if (card.type === "whiteboard") {
+      this.renderWhiteboardCard(scope, cardEl, card);
+    } else {
+      this.renderNoteCard(scope, cardEl, card);
+    }
+
+    this.renderResizeHandles(scope, cardEl, card);
+
+    scope.registerDomEvent(cardEl, "pointerdown", (event) => this.handleCardPointerDown(event, card), { capture: true });
+    scope.registerDomEvent(cardEl, "contextmenu", (event) => this.handleCardContextMenu(event, card), { capture: true });
+    scope.registerDomEvent(cardEl, "dblclick", () => {
+      if (card.type === "whiteboard") {
+        void this.openWhiteboardCard(card);
+      }
+    });
+  }
+
+  private createCardChromeScope(parent: Component, cardId: string): Component {
+    const oldScope = this.cardChromeScopes.get(cardId);
+    if (oldScope) {
+      parent.removeChild(oldScope);
+    }
+    const chromeScope = parent.addChild(new Component());
+    this.cardChromeScopes.set(cardId, chromeScope);
+    return chromeScope;
+  }
+
+  private refreshCardChrome(card: WhiteboardCard): void {
+    const cardEl = this.cardElements.get(card.id);
+    if (!cardEl || !this.renderScope) {
+      this.render();
+      return;
+    }
+
+    const oldScope = this.cardChromeScopes.get(card.id);
+    if (oldScope) {
+      this.renderScope.removeChild(oldScope);
+      this.cardChromeScopes.delete(card.id);
+    }
+    cardEl.querySelector(".whiteboard-card-file-row")?.remove();
+    cardEl.querySelector(".whiteboard-card-menu-button")?.remove();
+
+    const chromeScope = this.createCardChromeScope(this.renderScope, card.id);
+    const fileRow = cardEl.createDiv({ cls: "whiteboard-card-file-row" });
+    this.renderCardChrome(chromeScope, fileRow, card);
+    this.renderCardMenuButton(chromeScope, cardEl, card);
+    this.applySelectionClasses();
     this.focusPendingRenameInput();
   }
 
@@ -760,7 +855,7 @@ export class WhiteboardView extends FileView {
             committed = true;
             this.renamingCardId = null;
             this.pendingRenameCardId = null;
-            this.render();
+            this.refreshCardChrome(card);
           }
         });
       } else {
@@ -771,14 +866,18 @@ export class WhiteboardView extends FileView {
       }
     }
 
-    const menuButton = row.createEl("button", {
+  }
+
+  private renderCardMenuButton(scope: Component, cardEl: HTMLElement, card: WhiteboardCard): void {
+    const menuButton = cardEl.createEl("button", {
       cls: "whiteboard-card-menu-button",
       attr: { type: "button", title: "Card menu", "aria-label": "Card menu" }
     });
     setIcon(menuButton, "ellipsis-vertical");
     scope.registerDomEvent(menuButton, "click", (event) => {
       event.stopPropagation();
-      this.showCardMenu(event, card);
+      const cards = this.isCardSelected(card.id) && this.selectedCardIds.size > 1 ? this.selectedCards() : [card];
+      this.showCardMenu(event, cards);
     });
   }
 
@@ -865,7 +964,7 @@ export class WhiteboardView extends FileView {
     await this.embeddedNoteLeaves.setMode(
       card.id,
       mode,
-      this.activeEditorCardId === card.id && mode !== "preview" && this.pendingFocusCardId === card.id,
+      this.activeEditorCardId === card.id && this.pendingFocusCardId === card.id,
       this.pendingFocusCardId === card.id ? this.pendingFocusPoint : null
     );
     if (this.pendingFocusCardId === card.id) {
@@ -919,26 +1018,42 @@ export class WhiteboardView extends FileView {
   }
 
   private cardEditMode(card: WhiteboardCard): CardEditMode {
-    return card.mode ?? this.plugin.settings.defaultEditMode;
+    return card.mode === "source" ? "source" : this.plugin.settings.defaultEditMode === "source" ? "source" : "live-preview";
   }
 
   private setCardEditMode(card: WhiteboardCard, mode: CardEditMode, focus: boolean): void {
-    card.mode = mode;
-    this.activeEditorCardId = mode === "preview" ? (this.activeEditorCardId === card.id ? null : this.activeEditorCardId) : card.id;
-    if (this.embeddedNoteLeaves.has(card.id)) {
-      void this.embeddedNoteLeaves.setMode(card.id, mode, focus);
-    } else if (this.mountingEmbeddedCardIds.has(card.id)) {
-      if (focus && mode !== "preview") {
-        this.pendingFocusCardId = card.id;
-        this.pendingFocusPoint = null;
+    this.setCardsEditMode([card], mode, focus ? card.id : null);
+  }
+
+  private setCardsEditMode(cards: WhiteboardCard[], mode: CardEditMode, focusCardId: string | null): void {
+    let needsRender = false;
+    for (const card of cards) {
+      if (card.type !== "note") {
+        continue;
       }
-    } else if (focus && mode !== "preview") {
-      this.pendingFocusCardId = card.id;
-      this.pendingFocusPoint = null;
+      card.mode = mode;
+      const focus = focusCardId === card.id;
+      if (focus) {
+        this.activeEditorCardId = card.id;
+      }
+      if (this.embeddedNoteLeaves.has(card.id)) {
+        void this.embeddedNoteLeaves.setMode(card.id, mode, focus);
+      } else if (this.mountingEmbeddedCardIds.has(card.id)) {
+        if (focus) {
+          this.pendingFocusCardId = card.id;
+          this.pendingFocusPoint = null;
+        }
+      } else {
+        needsRender = true;
+        if (focus) {
+          this.pendingFocusCardId = card.id;
+          this.pendingFocusPoint = null;
+        }
+      }
     }
     this.applySelectionClasses();
     this.scheduleBoardSave();
-    if (!this.embeddedNoteLeaves.has(card.id) && !this.mountingEmbeddedCardIds.has(card.id)) {
+    if (needsRender) {
       this.render();
     }
   }
@@ -947,7 +1062,7 @@ export class WhiteboardView extends FileView {
     this.selectedCardId = card.id;
     this.activeEditorCardId = card.id;
     card.z = this.nextZ();
-    card.mode = card.mode === "source" ? "source" : "live-preview";
+    card.mode = this.cardEditMode(card);
     this.applyCardBox(card);
     this.applySelectionClasses();
 
@@ -981,6 +1096,7 @@ export class WhiteboardView extends FileView {
     scope.registerDomEvent(this.viewportEl, "dragover", (event) => this.handleDragOver(event));
     scope.registerDomEvent(this.viewportEl, "dragleave", (event) => this.handleDragLeave(event));
     scope.registerDomEvent(this.viewportEl, "drop", (event) => this.handleDrop(event));
+    scope.registerDomEvent(this.rootEl.ownerDocument, "contextmenu", () => this.closeActiveMenu(), { capture: true });
     scope.registerDomEvent(this.rootEl.ownerDocument, "pointermove", (event) => this.handlePointerMove(event));
     scope.registerDomEvent(this.rootEl.ownerDocument, "pointerup", (event) => this.handlePointerUp(event));
     scope.registerDomEvent(this.rootEl.ownerDocument, "keydown", (event) => this.handleKeyDown(event));
@@ -1612,13 +1728,78 @@ export class WhiteboardView extends FileView {
       return;
     }
 
-    event.preventDefault();
     if (this.suppressNextContextMenu) {
+      event.preventDefault();
       this.suppressNextContextMenu = false;
       return;
     }
 
+    if (this.selectedCardIds.size > 1) {
+      event.preventDefault();
+      this.showCardMenu(event, this.selectedCards());
+      return;
+    }
+
+    if (this.selectedCardIds.size > 0) {
+      event.preventDefault();
+      return;
+    }
+
+    event.preventDefault();
     const point = this.screenToWorld(event.clientX, event.clientY);
+    this.showManagedMenu(this.buildCanvasMenu(point), event);
+  }
+
+  private handleCardContextMenu(event: MouseEvent, card: WhiteboardCard): void {
+    if (!this.model) {
+      return;
+    }
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    if (this.suppressNextContextMenu) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.suppressNextContextMenu = false;
+      return;
+    }
+
+    if (this.selectedCardIds.size > 1) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.showCardMenu(event, this.selectedCards());
+      return;
+    }
+
+    this.closeActiveMenu();
+    if (this.isNativeNoteContextTarget(target)) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  private showCardMenu(event: MouseEvent, cards: WhiteboardCard[]): void {
+    if (cards.length === 0) {
+      return;
+    }
+    if (cards.length === 1 && !this.isCardSelected(cards[0].id)) {
+      this.selectedCardId = cards[0].id;
+      this.applySelectionClasses();
+    }
+    this.closeActiveMenu();
+    const menuCards = cards.length > 1 ? cards : [cards[0]];
+    const highlightedCards = menuCards.filter((card) => this.cardElements.has(card.id));
+    for (const highlightedCard of highlightedCards) {
+      this.cardElements.get(highlightedCard.id)?.addClass("is-menu-open");
+    }
+    this.showManagedMenu(this.buildCardMenu(menuCards), event, () => {
+      for (const highlightedCard of highlightedCards) {
+        this.cardElements.get(highlightedCard.id)?.removeClass("is-menu-open");
+      }
+    });
+  }
+
+  private buildCanvasMenu(point: Point): Menu {
     const menu = new Menu();
     menu.addItem((item) => {
       item.setTitle("New note card").setIcon("square-pen").onClick(() => {
@@ -1641,27 +1822,14 @@ export class WhiteboardView extends FileView {
         void this.autoAddFolderNotes();
       });
     });
-    menu.showAtMouseEvent(event);
+    return menu;
   }
 
-  private handleCardContextMenu(event: MouseEvent, card: WhiteboardCard): void {
-    if (!this.model) {
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    if (this.suppressNextContextMenu) {
-      this.suppressNextContextMenu = false;
-      return;
-    }
-    this.showCardMenu(event, card);
+  private buildCardMenu(cards: WhiteboardCard[]): Menu {
+    return cards.length === 1 ? this.buildSingleCardMenu(cards[0]) : this.buildMultiCardMenu(cards);
   }
 
-  private showCardMenu(event: MouseEvent, card: WhiteboardCard): void {
-    if (!this.isCardSelected(card.id)) {
-      this.selectedCardId = card.id;
-      this.applySelectionClasses();
-    }
+  private buildSingleCardMenu(card: WhiteboardCard): Menu {
     const menu = new Menu();
     menu.addItem((item) => {
       item.setTitle(card.type === "whiteboard" ? "Open whiteboard" : "Open note").setIcon("external-link").onClick(() => {
@@ -1673,21 +1841,7 @@ export class WhiteboardView extends FileView {
       });
     });
     if (card.type === "note") {
-      menu.addItem((item) => {
-        item.setTitle("Live preview").setIcon("square-pen").onClick(() => {
-          this.setCardEditMode(card, "live-preview", true);
-        });
-      });
-      menu.addItem((item) => {
-        item.setTitle("Source mode").setIcon("file-code-2").onClick(() => {
-          this.setCardEditMode(card, "source", true);
-        });
-      });
-      menu.addItem((item) => {
-        item.setTitle("Reading mode").setIcon("book-open").onClick(() => {
-          this.setCardEditMode(card, "preview", false);
-        });
-      });
+      this.addModeMenuItems(menu, [card], card.id);
     }
     menu.addItem((item) => {
       item.setTitle("Delete card").setIcon("trash-2").onClick(() => {
@@ -1698,7 +1852,90 @@ export class WhiteboardView extends FileView {
     menu.addItem((item) => {
       item.setTitle("More actions later").setDisabled(true);
     });
+    return menu;
+  }
+
+  private buildMultiCardMenu(cards: WhiteboardCard[]): Menu {
+    const menu = new Menu();
+    const noteCards = cards.filter((card) => card.type === "note");
+    menu.addItem((item) => {
+      item.setTitle(`${cards.length} cards selected`).setDisabled(true);
+    });
+    if (noteCards.length > 0) {
+      menu.addSeparator();
+      this.addModeMenuItems(menu, noteCards, null);
+    }
+    menu.addSeparator();
+    menu.addItem((item) => {
+      item.setTitle(`Delete ${cards.length} cards`).setIcon("trash-2").onClick(() => {
+        void this.deleteCards(cards.map((card) => card.id));
+      });
+    });
+    menu.addSeparator();
+    menu.addItem((item) => {
+      item.setTitle("More actions later").setDisabled(true);
+    });
+    return menu;
+  }
+
+  private addModeMenuItems(menu: Menu, noteCards: WhiteboardCard[], focusCardId: string | null): void {
+    const modes = new Set(noteCards.map((card) => this.cardEditMode(card)));
+    const showLivePreview = modes.size > 1 || !modes.has("live-preview");
+    const showSource = modes.size > 1 || !modes.has("source");
+
+    if (showLivePreview) {
+      menu.addItem((item) => {
+        item.setTitle("Live preview").setIcon("square-pen").onClick(() => {
+          this.setCardsEditMode(noteCards, "live-preview", focusCardId);
+        });
+      });
+    }
+    if (showSource) {
+      menu.addItem((item) => {
+        item.setTitle("Source mode").setIcon("code-2").onClick(() => {
+          this.setCardsEditMode(noteCards, "source", focusCardId);
+        });
+      });
+    }
+  }
+
+  private showManagedMenu(menu: Menu, event: MouseEvent, cleanup?: () => void): void {
+    this.closeActiveMenu();
+    this.activeMenu = menu;
+    this.activeMenuCleanup = cleanup ?? null;
+    menu.onHide(() => {
+      if (this.activeMenu !== menu) {
+        return;
+      }
+      const activeCleanup = this.activeMenuCleanup;
+      this.activeMenu = null;
+      this.activeMenuCleanup = null;
+      activeCleanup?.();
+    });
     menu.showAtMouseEvent(event);
+  }
+
+  private closeActiveMenu(): void {
+    const menu = this.activeMenu;
+    if (!menu) {
+      return;
+    }
+    const cleanup = this.activeMenuCleanup;
+    this.activeMenu = null;
+    this.activeMenuCleanup = null;
+    cleanup?.();
+    menu.hide();
+  }
+
+  private isNativeNoteContextTarget(target: HTMLElement | null): boolean {
+    return Boolean(target?.closest(".whiteboard-card-embed"));
+  }
+
+  private handleEmbeddedEditorMenu(_menu: Menu, info: MarkdownView | MarkdownFileInfo): void {
+    if (!(info instanceof MarkdownView) || !this.embeddedNoteLeaves.hasMarkdownView(info)) {
+      return;
+    }
+    this.closeActiveMenu();
   }
 
   private renderEdges(): void {
@@ -1911,7 +2148,9 @@ export class WhiteboardView extends FileView {
     }
 
     await this.saveBoardNow();
-    this.render();
+    this.applyCardBox(card);
+    this.renderEdges();
+    this.applySelectionClasses();
   }
 
   private async deleteSelectedCard(): Promise<void> {
@@ -1988,16 +2227,42 @@ export class WhiteboardView extends FileView {
     if (!file) {
       return;
     }
-    await this.app.fileManager.processFrontMatter(file, (frontmatter) => {
-      const current =
-        frontmatter.whiteboard_card && typeof frontmatter.whiteboard_card === "object" && !Array.isArray(frontmatter.whiteboard_card)
-          ? (frontmatter.whiteboard_card as Record<string, unknown>)
-          : {};
-      frontmatter.whiteboard_card = {
-        ...current,
-        ...defaults
-      };
-    });
+    const writeVersion = this.markLocalNoteMetadataWrite(path);
+    try {
+      await this.app.fileManager.processFrontMatter(file, (frontmatter) => {
+        const current =
+          frontmatter.whiteboard_card && typeof frontmatter.whiteboard_card === "object" && !Array.isArray(frontmatter.whiteboard_card)
+            ? (frontmatter.whiteboard_card as Record<string, unknown>)
+            : {};
+        frontmatter.whiteboard_card = {
+          ...current,
+          ...defaults
+        };
+      });
+    } finally {
+      this.scheduleLocalNoteMetadataWriteCleanup(path, writeVersion);
+    }
+  }
+
+  private markLocalNoteMetadataWrite(path: string): number {
+    const writeVersion = ++this.localNoteMetadataWriteVersion;
+    this.localNoteMetadataWriteVersions.set(path, writeVersion);
+    return writeVersion;
+  }
+
+  private scheduleLocalNoteMetadataWriteCleanup(path: string, writeVersion: number): void {
+    const win = this.contentEl.ownerDocument.defaultView;
+    if (!win) {
+      if (this.localNoteMetadataWriteVersions.get(path) === writeVersion) {
+        this.localNoteMetadataWriteVersions.delete(path);
+      }
+      return;
+    }
+    win.setTimeout(() => {
+      if (this.localNoteMetadataWriteVersions.get(path) === writeVersion) {
+        this.localNoteMetadataWriteVersions.delete(path);
+      }
+    }, 2000);
   }
 
   private async reloadNote(path: string): Promise<void> {
@@ -2216,7 +2481,8 @@ export class WhiteboardView extends FileView {
     this.selectedCardId = card.id;
     this.renamingCardId = card.id;
     this.pendingRenameCardId = card.id;
-    this.render();
+    this.applySelectionClasses();
+    this.refreshCardChrome(card);
   }
 
   private async renameBackingFile(card: WhiteboardCard, name: string): Promise<void> {
@@ -2229,23 +2495,24 @@ export class WhiteboardView extends FileView {
     }
 
     await this.flushCardNote(card);
+    const oldPath = card.path;
     const newPath = joinVaultPath(parentPath(card.path), `${sanitizeFileName(name)}.md`);
     if (newPath === card.path) {
       this.renamingCardId = null;
       this.pendingRenameCardId = null;
-      this.render();
+      this.refreshCardChrome(card);
       return;
     }
     if (this.app.vault.getAbstractFileByPath(newPath)) {
       new Notice("A file with that name already exists.");
       this.renamingCardId = null;
       this.pendingRenameCardId = null;
-      this.render();
+      this.refreshCardChrome(card);
       return;
     }
     await this.app.fileManager.renameFile(file, newPath);
-    const note = this.notes.get(card.path);
-    this.notes.delete(card.path);
+    const note = this.notes.get(oldPath) ?? this.notes.get(newPath);
+    this.notes.delete(oldPath);
     card.path = newPath;
     if (note) {
       note.path = newPath;
@@ -2254,7 +2521,7 @@ export class WhiteboardView extends FileView {
     this.renamingCardId = null;
     this.pendingRenameCardId = null;
     await this.saveBoardNow();
-    this.render();
+    this.refreshCardChrome(card);
   }
 
   private async openWhiteboardCard(card: WhiteboardCard): Promise<void> {
@@ -2513,6 +2780,30 @@ export class WhiteboardView extends FileView {
     return card.color ?? (card.path ? this.notes.get(card.path)?.defaults.color : undefined) ?? this.model.settings.defaultCardColor;
   }
 
+  private refreshCardsForPath(path: string): void {
+    if (!this.model) {
+      return;
+    }
+    let changed = false;
+    for (const card of this.model.cards) {
+      if (card.path !== path) {
+        continue;
+      }
+      const element = this.cardElements.get(card.id);
+      if (!element) {
+        this.render();
+        return;
+      }
+      element.setAttr("data-color", this.resolveCardColor(card));
+      this.applyCardBox(card, element);
+      changed = true;
+    }
+    if (changed) {
+      this.renderEdges();
+      this.applySelectionClasses();
+    }
+  }
+
   private selectedCards(): WhiteboardCard[] {
     if (!this.model) {
       return [];
@@ -2551,6 +2842,18 @@ export class WhiteboardView extends FileView {
 
     const firstColor = this.resolveCardColor(selectedCards[0]);
     return selectedCards.every((card) => this.resolveCardColor(card) === firstColor) ? firstColor : "default";
+  }
+
+  private updateToolbarControls(): void {
+    if (!this.rootEl || !this.model) {
+      return;
+    }
+    this.rootEl.querySelector(".whiteboard-toolbar-status")?.setText(`${this.model.cards.length} cards`);
+    const colorSelect = this.rootEl.querySelector(".whiteboard-color-select");
+    if (colorSelect instanceof HTMLSelectElement) {
+      colorSelect.value = this.selectedColorValue();
+      colorSelect.disabled = this.selectedCardIds.size === 0;
+    }
   }
 
   private bringCardsToFront(cardIds: string[]): void {
@@ -2777,6 +3080,7 @@ export class WhiteboardView extends FileView {
     }
     this.selectionBoxEl = null;
     this.cardElements.clear();
+    this.cardChromeScopes.clear();
   }
 }
 

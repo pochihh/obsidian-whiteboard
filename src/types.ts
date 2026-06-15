@@ -84,7 +84,7 @@ export interface WhiteboardPluginSettings {
   defaultCardColor: CardColor;
   showBackingFileOnHover: boolean;
   cardRenderer: "legacy" | "obsidian";
-  defaultEditMode: "live-preview" | "source" | "preview";
+  defaultEditMode: "live-preview" | "source";
   gridSize: number;
   showGrid: boolean;
   snapToGrid: boolean;

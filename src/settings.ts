@@ -129,7 +129,6 @@ export class WhiteboardSettingTab extends PluginSettingTab {
         dropdown
           .addOption("live-preview", "Live preview")
           .addOption("source", "Source")
-          .addOption("preview", "Reading")
           .setValue(this.host.settings.defaultEditMode)
           .onChange(async (value) => {
             this.host.settings.defaultEditMode = value as WhiteboardPluginSettings["defaultEditMode"];

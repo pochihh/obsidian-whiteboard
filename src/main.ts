@@ -41,6 +41,9 @@ export default class WhiteboardPlugin extends Plugin {
       ...DEFAULT_SETTINGS,
       ...((await this.loadData()) as Partial<WhiteboardPluginSettings> | null)
     };
+    if ((this.settings.defaultEditMode as string) === "preview") {
+      this.settings.defaultEditMode = "live-preview";
+    }
   }
 
   async saveSettings(): Promise<void> {

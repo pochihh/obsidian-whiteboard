@@ -1,6 +1,6 @@
 import { App, Component, MarkdownView, TFile, WorkspaceLeaf, WorkspaceSplit } from "obsidian";
 
-export type EmbeddedNoteMode = "live-preview" | "source" | "preview";
+export type EmbeddedNoteMode = "live-preview" | "source";
 export interface EmbeddedNoteFocusPoint {
   clientX: number;
   clientY: number;
@@ -45,7 +45,7 @@ export class EmbeddedNoteLeafManager {
       const leaf = this.app.workspace.createLeafInParent(rootSplit, 0);
       await leaf.openFile(file, {
         active: false,
-        state: { mode: mode === "preview" ? "preview" : "source" }
+        state: this.markdownEditState(mode)
       });
       await leaf.loadIfDeferred?.();
 
@@ -80,6 +80,10 @@ export class EmbeddedNoteLeafManager {
     return this.mounted.has(cardId);
   }
 
+  hasMarkdownView(view: MarkdownView): boolean {
+    return Array.from(this.mounted.values()).some((mounted) => mounted.leaf.view === view);
+  }
+
   mountedCardIds(): string[] {
     return Array.from(this.mounted.keys());
   }
@@ -90,25 +94,14 @@ export class EmbeddedNoteLeafManager {
       return false;
     }
 
-    if (mode === "preview" && mounted.mode !== "preview") {
-      await this.flush(cardId);
-    }
-
     if (mounted.mode !== mode) {
-      await mounted.leaf.setViewState({
-        type: "markdown",
-        state: {
-          file: mounted.file.path,
-          mode: mode === "preview" ? "preview" : "source"
-        },
-        active: false
-      });
-      await mounted.leaf.loadIfDeferred?.();
+      await this.flushMounted(mounted);
+      await this.applyMarkdownEditState(mounted, mode);
       mounted.mode = mode;
       this.prepareMountedLeaf(mounted);
     }
 
-    if (focus && mode !== "preview") {
+    if (focus) {
       await this.focusEditor(mounted, focusPoint);
     }
     return true;
@@ -241,10 +234,49 @@ export class EmbeddedNoteLeafManager {
     if (!rootEl) {
       return;
     }
-    rootEl.toggleClass("is-editing", mounted.mode !== "preview");
+    const view = mounted.leaf.view;
+    if (view instanceof MarkdownView) {
+      view.onPaneMenu = () => undefined;
+    }
+    rootEl.addClass("is-editing");
+    rootEl.toggleClass("is-source-mode", mounted.mode === "source");
+    rootEl.toggleClass("is-live-preview-mode", mounted.mode === "live-preview");
     for (const element of Array.from(rootEl.querySelectorAll<HTMLElement>(".view-header, .inline-title"))) {
       element.style.display = "none";
     }
+  }
+
+  private async applyMarkdownEditState(mounted: MountedNoteLeaf, mode: EmbeddedNoteMode): Promise<void> {
+    const view = mounted.leaf.view;
+    const state = this.markdownEditState(mode, mounted.file.path);
+
+    try {
+      if (view instanceof MarkdownView) {
+        await view.setState({ ...view.getState(), ...state }, { history: false });
+      } else {
+        await mounted.leaf.setViewState({
+          type: "markdown",
+          state,
+          active: false
+        });
+      }
+    } catch (error) {
+      console.error("Failed to switch embedded note mode", error);
+      await mounted.leaf.setViewState({
+        type: "markdown",
+        state,
+        active: false
+      });
+    }
+    await mounted.leaf.loadIfDeferred?.();
+  }
+
+  private markdownEditState(mode: EmbeddedNoteMode, file?: string): { file?: string; mode: "source"; source: boolean } {
+    return {
+      ...(file ? { file } : {}),
+      mode: "source",
+      source: mode === "source"
+    };
   }
 
   private async focusEditor(mounted: MountedNoteLeaf, focusPoint?: EmbeddedNoteFocusPoint | null): Promise<void> {

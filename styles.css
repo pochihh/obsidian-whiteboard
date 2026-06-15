@@ -6,7 +6,7 @@
   --whiteboard-card-padding-top: 16px;
   --whiteboard-card-padding-right: 28px;
   --whiteboard-card-padding-bottom: 24px;
-  --whiteboard-card-padding-left: 32px;
+  --whiteboard-card-padding-left: 36px;
   --whiteboard-grid-line: rgba(128, 128, 128, 0.18);
   --whiteboard-grid-major: rgba(128, 128, 128, 0.24);
   display: flex;
@@ -201,7 +201,7 @@
   position: absolute;
   top: -24px;
   left: 2px;
-  right: 2px;
+  right: 28px;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -235,26 +235,41 @@
 }
 
 .whiteboard-card-menu-button {
-  position: relative;
-  z-index: 41;
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 70;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 0 0 auto;
-  width: 20px;
-  height: 20px;
+  width: 28px;
+  height: 28px;
   padding: 0;
+  border: none !important;
   border-radius: 4px;
   color: var(--text-muted);
   background: transparent !important;
   box-shadow: none !important;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.whiteboard-card:hover .whiteboard-card-menu-button,
+.whiteboard-card.is-selected .whiteboard-card-menu-button,
+.whiteboard-card.is-editing .whiteboard-card-menu-button,
+.whiteboard-card.is-menu-open .whiteboard-card-menu-button {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .whiteboard-card-menu-button:hover,
-.whiteboard-card-menu-button:focus,
-.whiteboard-card-menu-button:active {
+.whiteboard-card-menu-button:focus-visible,
+.whiteboard-card-menu-button:active,
+.whiteboard-card.is-menu-open .whiteboard-card-menu-button {
   color: var(--text-normal);
-  background: transparent !important;
+  background: var(--background-modifier-hover) !important;
+  border: none !important;
   box-shadow: none !important;
 }
 
@@ -403,43 +418,15 @@
 }
 
 .whiteboard-card-connector {
-  position: absolute;
-  top: 50%;
-  width: 12px;
-  height: 12px;
-  border: 2px solid var(--interactive-accent);
-  border-radius: 50%;
-  background: var(--background-primary);
-  opacity: 0;
-  transform: translateY(-50%);
-  transition: opacity 120ms ease;
-  cursor: crosshair;
-}
-
-.whiteboard-card:hover .whiteboard-card-connector,
-.whiteboard-card.is-selected .whiteboard-card-connector,
-.whiteboard-card.is-edge-source .whiteboard-card-connector {
-  opacity: 1;
-}
-
-.whiteboard-card-connector-left {
-  left: -7px;
-}
-
-.whiteboard-card-connector-right {
-  right: -7px;
+  display: none;
 }
 
 .whiteboard-resize-handle {
   position: absolute;
-  opacity: 0;
   z-index: 50;
   pointer-events: auto;
-}
-
-.whiteboard-card:hover .whiteboard-resize-handle,
-.whiteboard-card.is-selected .whiteboard-resize-handle {
-  opacity: 1;
+  opacity: 0;
+  transition: opacity 120ms ease, background-color 120ms ease, transform 80ms ease;
 }
 
 .whiteboard-resize-handle-n,
@@ -489,8 +476,8 @@
 }
 
 .whiteboard-resize-handle-se {
-  right: -6px;
-  bottom: -6px;
+  right: 0;
+  bottom: 0;
   cursor: nwse-resize;
 }
 
@@ -506,16 +493,50 @@
   cursor: nwse-resize;
 }
 
-.whiteboard-resize-handle-ne::after,
-.whiteboard-resize-handle-se::after,
-.whiteboard-resize-handle-sw::after,
-.whiteboard-resize-handle-nw::after {
+.whiteboard-resize-handle-se {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px 0 8px 0;
+}
+
+.whiteboard-resize-handle-se::after {
   content: "";
   position: absolute;
-  inset: 3px;
-  border: 2px solid var(--text-faint);
-  border-radius: 50%;
-  background: var(--background-primary);
+  right: 8px;
+  bottom: 8px;
+  width: 12px;
+  height: 12px;
+  border-right: 2px solid var(--text-faint);
+  border-bottom: 2px solid var(--text-faint);
+  border-radius: 0 0 3px 0;
+  opacity: 0;
+  transition: opacity 120ms ease, border-color 120ms ease, transform 80ms ease;
+}
+
+.whiteboard-card:hover .whiteboard-resize-handle-se,
+.whiteboard-card.is-selected .whiteboard-resize-handle-se,
+.whiteboard-card.is-editing .whiteboard-resize-handle-se,
+.whiteboard-card:hover .whiteboard-resize-handle-se::after,
+.whiteboard-card.is-selected .whiteboard-resize-handle-se::after,
+.whiteboard-card.is-editing .whiteboard-resize-handle-se::after {
+  opacity: 1;
+}
+
+.whiteboard-resize-handle-se:hover {
+  background: var(--background-modifier-hover);
+}
+
+.whiteboard-resize-handle-se:hover::after {
+  border-color: var(--text-muted);
+}
+
+.whiteboard-resize-handle-se:active {
+  background: var(--background-modifier-active-hover);
+}
+
+.whiteboard-resize-handle-se:active::after {
+  border-color: var(--text-normal);
+  transform: translate(1px, 1px);
 }
 
 .whiteboard-subboard-card {

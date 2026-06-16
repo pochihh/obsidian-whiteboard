@@ -45,7 +45,8 @@ export interface WhiteboardEdge {
   fromSide?: "top" | "right" | "bottom" | "left" | "auto";
   toSide?: "top" | "right" | "bottom" | "left" | "auto";
   label?: string;
-  directed: boolean;
+  fromArrow?: boolean;
+  toArrow?: boolean;
   style?: "solid" | "dashed" | "dotted";
   color?: string;
   graphMode?: "whiteboard-only" | "source-note-link";

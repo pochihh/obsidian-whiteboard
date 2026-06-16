@@ -41,11 +41,16 @@ interface MarkdownConnection {
 interface LayoutPayload {
   version?: number;
   cards?: LayoutCardState[];
-  edges?: WhiteboardEdge[];
+  edges?: LayoutEdgeState[];
   viewport?: ViewportState;
 }
 
 type LayoutCardState = Partial<WhiteboardCard> & { id: string };
+type LayoutEdgeState = Partial<WhiteboardEdge> & {
+  from: string;
+  to: string;
+  directed?: boolean;
+};
 
 export function createEmptyWhiteboardContent(filePath: string, settings: WhiteboardPluginSettings): string {
   const folderPath = parentPath(filePath);
@@ -288,7 +293,7 @@ function reconcileCards(markdownCards: MarkdownCardLink[] | null, layoutCards: L
   return cards;
 }
 
-function reconcileEdges(markdownConnections: MarkdownConnection[] | null, layoutEdges: WhiteboardEdge[], cards: WhiteboardCard[]): WhiteboardEdge[] {
+function reconcileEdges(markdownConnections: MarkdownConnection[] | null, layoutEdges: LayoutEdgeState[], cards: WhiteboardCard[]): WhiteboardEdge[] {
   const cardsByPath = new Map<string, WhiteboardCard>();
   for (const card of cards) {
     if (card.path) {
@@ -299,24 +304,14 @@ function reconcileEdges(markdownConnections: MarkdownConnection[] | null, layout
   const existingIds = new Set<string>();
   const edgeByPair = new Map<string, WhiteboardEdge>();
   for (const edge of layoutEdges) {
-    const id = edge.id || makeEdgeId(edge.from, edge.to, existingIds);
-    existingIds.add(id);
-    edgeByPair.set(edgePair(edge.from, edge.to), {
-      ...edge,
-      id,
-      directed: edge.directed !== false,
-      graphMode: edge.graphMode ?? "whiteboard-only"
-    });
+    const normalized = normalizeLayoutEdge(edge, existingIds);
+    edgeByPair.set(edgePair(normalized.from, normalized.to), normalized);
   }
 
   if (markdownConnections === null) {
     return layoutEdges
       .filter((edge) => cards.some((card) => card.id === edge.from) && cards.some((card) => card.id === edge.to))
-      .map((edge) => ({
-        ...edge,
-        directed: edge.directed !== false,
-        graphMode: edge.graphMode ?? "whiteboard-only"
-      }));
+      .map((edge) => normalizeLayoutEdge(edge));
   }
 
   const edges: WhiteboardEdge[] = [];
@@ -332,7 +327,8 @@ function reconcileEdges(markdownConnections: MarkdownConnection[] | null, layout
         id: makeEdgeId(from.id, to.id, existingIds),
         from: from.id,
         to: to.id,
-        directed: true,
+        fromArrow: false,
+        toArrow: true,
         graphMode: "whiteboard-only" as const
       }),
       label: connection.label
@@ -441,8 +437,35 @@ function isLayoutCard(value: unknown): value is LayoutCardState {
   return !!value && typeof value === "object" && typeof (value as { id?: unknown }).id === "string";
 }
 
-function isLayoutEdge(value: WhiteboardEdge): value is WhiteboardEdge {
-  return !!value && typeof value === "object" && typeof value.from === "string" && typeof value.to === "string";
+function isLayoutEdge(value: unknown): value is LayoutEdgeState {
+  return !!value && typeof value === "object" && typeof (value as { from?: unknown }).from === "string" && typeof (value as { to?: unknown }).to === "string";
+}
+
+function normalizeLayoutEdge(edge: LayoutEdgeState, existingIds?: Set<string>): WhiteboardEdge {
+  const id = edge.id || makeEdgeId(edge.from, edge.to, existingIds ?? new Set<string>());
+  existingIds?.add(id);
+
+  const hasEndpointArrowState = typeof edge.fromArrow === "boolean" || typeof edge.toArrow === "boolean";
+  const legacyDirected = edge.directed !== false;
+  const fromArrow = typeof edge.fromArrow === "boolean" ? edge.fromArrow : false;
+  const toArrow = typeof edge.toArrow === "boolean" ? edge.toArrow : hasEndpointArrowState ? false : legacyDirected;
+  return {
+    id,
+    from: edge.from,
+    to: edge.to,
+    fromSide: connectionSideValue(edge.fromSide),
+    toSide: connectionSideValue(edge.toSide),
+    label: typeof edge.label === "string" ? edge.label : undefined,
+    fromArrow,
+    toArrow,
+    style: edge.style === "dashed" || edge.style === "dotted" || edge.style === "solid" ? edge.style : undefined,
+    color: typeof edge.color === "string" ? edge.color : undefined,
+    graphMode: edge.graphMode ?? "whiteboard-only"
+  };
+}
+
+function connectionSideValue(value: unknown): WhiteboardEdge["fromSide"] {
+  return value === "top" || value === "right" || value === "bottom" || value === "left" || value === "auto" ? value : undefined;
 }
 
 function objectValue(value: unknown): Record<string, unknown> {

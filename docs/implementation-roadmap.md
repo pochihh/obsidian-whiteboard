@@ -104,6 +104,8 @@ Future performance strategy:
 - Auto-include current-folder notes.
 - Mention edge toggle.
 - Explicit edge render from existing data.
+- Contextual connection anchors and temporary connecting state.
+- Explicit edge create/delete, center labels, endpoint dragging, and endpoint arrow toggles.
 - Organized canvas/card/multi-card/native-note menus.
 - Incremental rendering for common card updates.
 
@@ -111,12 +113,11 @@ Future performance strategy:
 
 1. Harden embedded Live Preview and Source editing.
 2. Expose stored template and note naming settings in the settings UI.
-3. Build connection mode for explicit edges.
-4. Add edge label and delete UX.
-5. Add commands for mentioned notes, linked notes, and backlinks.
-6. Add alignment and tidy commands.
-7. Add card style actions for reusable note defaults and board overrides.
-8. Performance-test larger boards.
+3. Add commands for mentioned notes, linked notes, and backlinks.
+4. Add promote-mention-edge behavior.
+5. Add alignment and tidy commands.
+6. Add card style actions for reusable note defaults and board overrides.
+7. Performance-test larger boards.
 
 ## Milestones
 
@@ -172,7 +173,7 @@ Delivered:
 
 ### Milestone 5: Edges and Graph-Visible Connections
 
-Status: partially implemented.
+Status: implemented for explicit edge creation/editing; mention materialization is still future work.
 
 Implemented:
 
@@ -180,12 +181,16 @@ Implemented:
 - Render explicit edges already present in the model.
 - Render mention edges when enabled.
 - Hide connector anchors during normal note-taking.
+- Selected/focused cards show connection anchors.
+- Temporary connecting state starts from an anchor and previews the edge to the cursor.
+- Destination cards reveal anchors only while connecting.
+- Edge create/delete.
+- Edge center labels.
+- Endpoint dragging.
+- Independent endpoint arrow toggles with no semantic direction field.
 
 Planned:
 
-- Connection mode.
-- Edge create/delete.
-- Edge labels.
 - Promote mention edge.
 
 ### Milestone 6: Sub-Whiteboards and Mentions

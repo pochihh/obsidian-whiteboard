@@ -33,6 +33,7 @@ The plugin is note-taking first, not drawing first. Drawing, frames, shapes, and
 - Per-card Reading mode is intentionally removed. Any Reading mode should be whiteboard-wide later.
 - The backing file name is shown only in the hover/focus row and can be renamed there.
 - Layout, membership, viewport, grid state, explicit edges, and board overrides are persisted in the `.whiteboard.md` file.
+- Explicit edges use independent endpoint arrow booleans, not a semantic direction field.
 
 ## Implemented User Surface
 
@@ -42,6 +43,8 @@ The plugin is note-taking first, not drawing first. Drawing, frames, shapes, and
 - Create and open sub-whiteboards.
 - Move, resize, select, multi-select, delete, zoom, pan, and snap cards.
 - Toggle grid, snap, auto-include current-folder notes, and mention edges.
+- Create explicit edges from selected/focused card anchors.
+- Select, label, reconnect, toggle endpoint arrows on, and delete explicit edges.
 - Show card menu from `...` or right-clicking a multi-selection.
 - Keep native Obsidian editor context menu inside card note content.
 - Disable embedded pane menu options that do not make sense inside cards.
@@ -50,9 +53,8 @@ The plugin is note-taking first, not drawing first. Drawing, frames, shapes, and
 
 - Harden embedded Live Preview and Source mode editing.
 - Add settings UI for stored template and note naming settings.
-- Build connection mode for creating explicit visual edges.
-- Add edge labels, edge deletion, and edge menu UX.
 - Add mentioned-note, linked-note, and backlink materialization commands.
+- Add promote-mention-edge behavior.
 - Add alignment and tidy commands.
 - Add card style actions for reusable note defaults and board overrides.
 - Performance-test many embedded cards and add lazy mounting if needed.

@@ -79,7 +79,9 @@ Implemented:
 Current visual decision:
 
 - Connection anchor dots are hidden during normal note-taking.
-- Connection anchors should appear only in future connection mode.
+- Selected or focused cards show connection anchors.
+- If multiple cards are selected, all selected cards show anchors.
+- There is no persistent connection mode. Connecting is a temporary state entered from an anchor.
 
 ## Canvas Navigation
 
@@ -113,13 +115,36 @@ Implemented:
 - `## Connections` creates graph-visible whiteboard-to-note links.
 - Mention edges can be toggled.
 - Mention edges are inferred from Obsidian metadata cache when both endpoint cards are visible.
+- Selected/focused cards show connection anchors.
+- Click or drag from an anchor enters a temporary connecting state with a live preview edge.
+- Destination cards reveal anchors while connecting.
+- Dropping on a destination anchor uses that exact endpoint.
+- Dropping on a card body snaps to the nearest side.
+- `Esc`, empty-canvas click, or right-click cancels a pending connection.
+- Newly created edges select the involved cards.
+- Click an edge path or label to select the edge.
+- A selected edge shows endpoint handles and a center label affordance.
+- Click the center label affordance to edit inline.
+- Empty labels render as a small center affordance only while selected.
+- Drag either endpoint handle to another card or anchor to reconnect it.
+- Selected edges show a floating toolbox near the edge midpoint.
+- The toolbox controls edge color and each endpoint's arrow visibility.
+- Endpoint handles are for dragging/reconnecting; arrow state is configured in the toolbox.
+- Right-click the edge path or label opens edge actions such as edit label and delete.
+- Delete removes the selected edge.
+
+Arrow model:
+
+- Edges do not store a semantic direction.
+- Each endpoint independently stores whether an arrowhead is visible.
+- An endpoint arrow always points from the edge into that endpoint's card.
+- Showing only one endpoint arrow visually marks that end as the destination.
+- Showing neither endpoint creates an undirected edge.
+- Showing both endpoint arrows creates a bidirectional edge.
+- Arrow editing happens in the selected-edge toolbox, not through a global edge direction toggle.
 
 Not implemented yet:
 
-- Connection mode.
-- Creating edges from card anchors.
-- Edge labels in UI.
-- Edge deletion.
 - Promoting mention edges.
 - Adding mentioned notes, linked notes, or backlinks as cards.
 
@@ -204,7 +229,6 @@ Planned:
 - `Whiteboard: Show mentioned notes for selected card`
 - `Whiteboard: Add mentioned notes to board`
 - `Whiteboard: Promote mention edge`
-- `Whiteboard: Enter connection mode`
 - `Whiteboard: Align selected cards`
 - `Whiteboard: Tidy selection`
 

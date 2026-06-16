@@ -1024,7 +1024,6 @@ function reconcileCards(markdownCards, layoutCards, settings) {
   return cards;
 }
 function reconcileEdges(markdownConnections, layoutEdges, cards) {
-  var _a;
   const cardsByPath = /* @__PURE__ */ new Map();
   for (const card of cards) {
     if (card.path) {
@@ -1034,24 +1033,11 @@ function reconcileEdges(markdownConnections, layoutEdges, cards) {
   const existingIds = /* @__PURE__ */ new Set();
   const edgeByPair = /* @__PURE__ */ new Map();
   for (const edge of layoutEdges) {
-    const id = edge.id || makeEdgeId(edge.from, edge.to, existingIds);
-    existingIds.add(id);
-    edgeByPair.set(edgePair(edge.from, edge.to), {
-      ...edge,
-      id,
-      directed: edge.directed !== false,
-      graphMode: (_a = edge.graphMode) != null ? _a : "whiteboard-only"
-    });
+    const normalized = normalizeLayoutEdge(edge, existingIds);
+    edgeByPair.set(edgePair(normalized.from, normalized.to), normalized);
   }
   if (markdownConnections === null) {
-    return layoutEdges.filter((edge) => cards.some((card) => card.id === edge.from) && cards.some((card) => card.id === edge.to)).map((edge) => {
-      var _a2;
-      return {
-        ...edge,
-        directed: edge.directed !== false,
-        graphMode: (_a2 = edge.graphMode) != null ? _a2 : "whiteboard-only"
-      };
-    });
+    return layoutEdges.filter((edge) => cards.some((card) => card.id === edge.from) && cards.some((card) => card.id === edge.to)).map((edge) => normalizeLayoutEdge(edge));
   }
   const edges = [];
   for (const connection of markdownConnections) {
@@ -1066,7 +1052,8 @@ function reconcileEdges(markdownConnections, layoutEdges, cards) {
         id: makeEdgeId(from.id, to.id, existingIds),
         from: from.id,
         to: to.id,
-        directed: true,
+        fromArrow: false,
+        toArrow: true,
         graphMode: "whiteboard-only"
       },
       label: connection.label
@@ -1165,6 +1152,31 @@ function isLayoutCard(value) {
 }
 function isLayoutEdge(value) {
   return !!value && typeof value === "object" && typeof value.from === "string" && typeof value.to === "string";
+}
+function normalizeLayoutEdge(edge, existingIds) {
+  var _a;
+  const id = edge.id || makeEdgeId(edge.from, edge.to, existingIds != null ? existingIds : /* @__PURE__ */ new Set());
+  existingIds == null ? void 0 : existingIds.add(id);
+  const hasEndpointArrowState = typeof edge.fromArrow === "boolean" || typeof edge.toArrow === "boolean";
+  const legacyDirected = edge.directed !== false;
+  const fromArrow = typeof edge.fromArrow === "boolean" ? edge.fromArrow : false;
+  const toArrow = typeof edge.toArrow === "boolean" ? edge.toArrow : hasEndpointArrowState ? false : legacyDirected;
+  return {
+    id,
+    from: edge.from,
+    to: edge.to,
+    fromSide: connectionSideValue(edge.fromSide),
+    toSide: connectionSideValue(edge.toSide),
+    label: typeof edge.label === "string" ? edge.label : void 0,
+    fromArrow,
+    toArrow,
+    style: edge.style === "dashed" || edge.style === "dotted" || edge.style === "solid" ? edge.style : void 0,
+    color: typeof edge.color === "string" ? edge.color : void 0,
+    graphMode: (_a = edge.graphMode) != null ? _a : "whiteboard-only"
+  };
+}
+function connectionSideValue(value) {
+  return value === "top" || value === "right" || value === "bottom" || value === "left" || value === "auto" ? value : void 0;
 }
 function objectValue(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -1300,6 +1312,16 @@ var NotePathModal = class extends import_obsidian6.Modal {
 };
 
 // src/features/whiteboard/view.ts
+var EDGE_ENDPOINT_EFFECTIVE_RADIUS = 40;
+var EDGE_COLOR_OPTIONS = [
+  { label: "Theme color", value: null, swatch: null },
+  { label: "Red", value: "#e03131", swatch: "#e03131" },
+  { label: "Orange", value: "#f08c00", swatch: "#f08c00" },
+  { label: "Yellow", value: "#f2c94c", swatch: "#f2c94c" },
+  { label: "Green", value: "#2f9e44", swatch: "#2f9e44" },
+  { label: "Blue", value: "#1c7ed6", swatch: "#1c7ed6" },
+  { label: "Purple", value: "#7950f2", swatch: "#7950f2" }
+];
 var WhiteboardView = class extends import_obsidian7.FileView {
   constructor(leaf, plugin) {
     super(leaf);
@@ -1312,9 +1334,12 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.stageEl = null;
     this.cardLayerEl = null;
     this.edgeSvgEl = null;
+    this.edgeOverlayEl = null;
+    this.edgeToolboxLayerEl = null;
     this.selectionBoxEl = null;
     this.cardElements = /* @__PURE__ */ new Map();
     this.cardChromeScopes = /* @__PURE__ */ new Map();
+    this.cardConnectorScopes = /* @__PURE__ */ new Map();
     this.selectedCardIds = /* @__PURE__ */ new Set();
     this.activeEditorCardId = null;
     this.pendingFocusCardId = null;
@@ -1322,6 +1347,12 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.renamingCardId = null;
     this.pendingRenameCardId = null;
     this.pendingEdgeFromId = null;
+    this.pendingEdgeFromSide = null;
+    this.selectedEdgeId = null;
+    this.editingEdgeLabelId = null;
+    this.pendingEdgeLabelFocusId = null;
+    this.edgeMarkerId = `whiteboard-arrowhead-${Math.random().toString(36).slice(2)}`;
+    this.edgePreviewEl = null;
     this.mountingEmbeddedCardIds = /* @__PURE__ */ new Set();
     this.dragState = null;
     this.boardSaveTimer = null;
@@ -1351,9 +1382,16 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     return (_a = this.selectedCardIds.values().next().value) != null ? _a : null;
   }
   set selectedCardId(cardId) {
+    const hadSelectedEdge = Boolean(this.selectedEdgeId || this.editingEdgeLabelId);
     this.selectedCardIds.clear();
     if (cardId) {
       this.selectedCardIds.add(cardId);
+    }
+    this.selectedEdgeId = null;
+    this.editingEdgeLabelId = null;
+    this.pendingEdgeLabelFocusId = null;
+    if (hadSelectedEdge) {
+      this.renderEdges();
     }
   }
   getViewType() {
@@ -1421,6 +1459,8 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     const activePath = this.activeEditorCardId ? (_a = this.findCard(this.activeEditorCardId)) == null ? void 0 : _a.path : null;
     if (file.path !== activePath) {
       void this.reloadNote(file.path).then(() => this.render());
+    } else if (this.model.settings.mentionEdges) {
+      this.scheduleEdgeRedraw();
     }
   }
   handleVaultRename(file, oldPath) {
@@ -1491,6 +1531,14 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     if (changed) {
       this.render();
     }
+  }
+  scheduleEdgeRedraw() {
+    const win = this.contentEl.ownerDocument.defaultView;
+    if (!win) {
+      this.renderEdges();
+      return;
+    }
+    win.setTimeout(() => this.renderEdges(), 120);
   }
   async createNoteCardAt(point) {
     if (!this.file || !this.model) {
@@ -1714,7 +1762,13 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     }
     this.model.settings.mentionEdges = !this.model.settings.mentionEdges;
     await this.saveBoardNow();
-    this.render();
+    this.renderEdges();
+    this.updateToolbarControls();
+  }
+  clearPendingConnection() {
+    this.pendingEdgeFromId = null;
+    this.pendingEdgeFromSide = null;
+    this.hideConnectionPreview();
   }
   async toggleGrid() {
     if (!this.model) {
@@ -1784,8 +1838,10 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.edgeSvgEl = createSvgElement(this.contentEl, "svg");
     this.edgeSvgEl.addClass("whiteboard-edge-layer");
     this.stageEl.appendChild(this.edgeSvgEl);
+    this.edgeOverlayEl = this.stageEl.createDiv({ cls: "whiteboard-edge-overlay-layer" });
     this.cardLayerEl = this.stageEl.createDiv({ cls: "whiteboard-card-layer" });
     this.selectionBoxEl = this.stageEl.createDiv({ cls: "whiteboard-selection-box" });
+    this.edgeToolboxLayerEl = this.viewportEl.createDiv({ cls: "whiteboard-edge-toolbox-layer" });
     this.applyViewport();
     this.renderCards(scope);
     this.renderEdges();
@@ -1801,7 +1857,10 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.addToolbarButton(scope, toolbar, "file-plus-2", "Add existing note", () => this.openAddExistingNoteModal());
     this.addToolbarButton(scope, toolbar, "folder-plus", "New sub-whiteboard", () => this.openSubWhiteboardModal());
     this.addToolbarButton(scope, toolbar, "folder-sync", "Auto-add notes from folder", () => this.autoAddFolderNotes());
-    this.addToolbarButton(scope, toolbar, "message-square-more", "Toggle mention edges", () => this.toggleMentionEdges());
+    this.addToolbarButton(scope, toolbar, "message-square-more", "Toggle mention edges", () => this.toggleMentionEdges(), {
+      action: "mention-edges",
+      active: this.model.settings.mentionEdges
+    });
     this.addToolbarButton(scope, toolbar, "grid-2x2", "Toggle grid", () => this.toggleGrid());
     this.addToolbarButton(scope, toolbar, "magnet", "Toggle snap", () => this.toggleSnap());
     this.addToolbarButton(scope, toolbar, "maximize", "Zoom to fit", () => this.zoomToFit());
@@ -1821,7 +1880,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       void this.setSelectedCardColor(colorSelect.value);
     });
   }
-  addToolbarButton(scope, parent, icon, label, callback) {
+  addToolbarButton(scope, parent, icon, label, callback, options) {
     const button = parent.createEl("button", {
       cls: "whiteboard-toolbar-button",
       attr: {
@@ -1830,6 +1889,10 @@ var WhiteboardView = class extends import_obsidian7.FileView {
         "aria-label": label
       }
     });
+    if (options == null ? void 0 : options.action) {
+      button.setAttr("data-whiteboard-action", options.action);
+    }
+    button.toggleClass("is-active", (options == null ? void 0 : options.active) === true);
     (0, import_obsidian7.setIcon)(button, icon);
     scope.registerDomEvent(button, "click", () => {
       void callback();
@@ -1894,6 +1957,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       this.renderNoteCard(scope, cardEl, card);
     }
     this.renderResizeHandles(scope, cardEl, card);
+    this.refreshCardConnectors(card);
     scope.registerDomEvent(cardEl, "pointerdown", (event) => this.handleCardPointerDown(event, card), { capture: true });
     scope.registerDomEvent(cardEl, "contextmenu", (event) => this.handleCardContextMenu(event, card), { capture: true });
     scope.registerDomEvent(cardEl, "dblclick", () => {
@@ -2005,6 +2069,40 @@ var WhiteboardView = class extends import_obsidian7.FileView {
         this.beginResize(event, card, handle);
       });
     }
+  }
+  refreshCardConnectors(card) {
+    const cardEl = this.cardElements.get(card.id);
+    if (!cardEl || !this.renderScope) {
+      return;
+    }
+    const oldScope = this.cardConnectorScopes.get(card.id);
+    if (oldScope) {
+      this.renderScope.removeChild(oldScope);
+      this.cardConnectorScopes.delete(card.id);
+    }
+    for (const connector of Array.from(cardEl.querySelectorAll(".whiteboard-card-connector"))) {
+      connector.remove();
+    }
+    if (!this.canConnectCard(card)) {
+      return;
+    }
+    const connectorScope = this.renderScope.addChild(new import_obsidian7.Component());
+    this.cardConnectorScopes.set(card.id, connectorScope);
+    for (const side of ["top", "right", "bottom", "left"]) {
+      const connector = cardEl.createEl("button", {
+        cls: `whiteboard-card-connector whiteboard-card-connector-${side}`,
+        attr: {
+          type: "button",
+          title: "Connect card",
+          "aria-label": `Connect from ${side} side`,
+          "data-connection-side": side
+        }
+      });
+      connectorScope.registerDomEvent(connector, "pointerdown", (event) => this.beginConnection(event, card, side));
+    }
+  }
+  canConnectCard(card) {
+    return Boolean(card.path) && !card.missing;
   }
   renderWhiteboardCard(scope, cardEl, card) {
     var _a, _b;
@@ -2420,6 +2518,19 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     if (target == null ? void 0 : target.closest(".whiteboard-card")) {
       return;
     }
+    if (event.button === 0 && this.pendingEdgeFromId) {
+      event.preventDefault();
+      const sourceId = this.pendingEdgeFromId;
+      const sourceSide = this.pendingEdgeFromSide;
+      const target2 = this.connectionTargetFromPoint(event.clientX, event.clientY);
+      if (sourceSide && target2 && target2.card.id !== sourceId) {
+        void this.createExplicitEdge(sourceId, target2.card.id, sourceSide, target2.side);
+      } else {
+        this.clearPendingConnection();
+        this.applySelectionClasses();
+      }
+      return;
+    }
     if (event.button === 1 || event.button === 2 || event.button === 0 && this.spaceDown) {
       event.preventDefault();
       this.dragState = {
@@ -2447,12 +2558,29 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     }
   }
   handleCardPointerDown(event, card) {
+    var _a, _b;
     if (!this.model) {
       return;
     }
     const target = event.target instanceof HTMLElement ? event.target : null;
     const embeddedHost = target == null ? void 0 : target.closest(".whiteboard-card-embed");
     const activeEmbeddedEditor = embeddedHost && this.activeEditorCardId === card.id;
+    if (event.button === 0 && this.pendingEdgeFromId && target && !target.closest("button") && !target.closest(".whiteboard-card-file-name") && !target.closest(".whiteboard-card-connector") && !target.closest(".whiteboard-resize-handle") && this.canConnectCard(card)) {
+      event.preventDefault();
+      event.stopPropagation();
+      const sourceId = this.pendingEdgeFromId;
+      const sourceSide = this.pendingEdgeFromSide;
+      const target2 = this.connectionTargetFromPoint(event.clientX, event.clientY);
+      const targetCard = (_a = target2 == null ? void 0 : target2.card) != null ? _a : card;
+      const targetSide = (_b = target2 == null ? void 0 : target2.side) != null ? _b : this.nearestCardSide(card, this.screenToWorld(event.clientX, event.clientY));
+      if (sourceId !== targetCard.id) {
+        void this.createExplicitEdge(sourceId, targetCard.id, sourceSide, targetSide);
+      } else {
+        this.clearPendingConnection();
+        this.applySelectionClasses();
+      }
+      return;
+    }
     if (!target || !embeddedHost && isEditableTarget(target) || target.closest("button") || target.closest(".whiteboard-card-file-name") || target.closest(".whiteboard-card-connector") || target.closest(".whiteboard-resize-handle") || activeEmbeddedEditor) {
       return;
     }
@@ -2544,12 +2672,27 @@ var WhiteboardView = class extends import_obsidian7.FileView {
   }
   handlePointerMove(event) {
     if (!this.model || !this.dragState) {
+      if (this.model && this.pendingEdgeFromId && this.pendingEdgeFromSide) {
+        this.updatePendingConnectionPreview(event.clientX, event.clientY);
+      }
       return;
     }
     const dx = event.clientX - this.dragState.startClientX;
     const dy = event.clientY - this.dragState.startClientY;
     if (Math.abs(dx) + Math.abs(dy) > 3) {
       this.dragState.moved = true;
+    }
+    if (this.dragState.kind === "connect") {
+      this.dragState.currentClientX = event.clientX;
+      this.dragState.currentClientY = event.clientY;
+      this.updateConnectionPreview(this.dragState);
+      return;
+    }
+    if (this.dragState.kind === "edge-endpoint") {
+      this.dragState.currentClientX = event.clientX;
+      this.dragState.currentClientY = event.clientY;
+      this.updateEndpointReconnectPreview(this.dragState);
+      return;
     }
     if (this.dragState.kind === "pan") {
       this.model.viewport.x = this.dragState.startX + dx;
@@ -2608,7 +2751,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.applyCardBox(card);
     this.renderEdges();
   }
-  handlePointerUp(_event) {
+  async handlePointerUp(event) {
     if (!this.dragState || !this.model) {
       return;
     }
@@ -2619,6 +2762,49 @@ var WhiteboardView = class extends import_obsidian7.FileView {
         this.suppressNextContextMenu = true;
       }
       this.scheduleBoardSave();
+      return;
+    }
+    if (dragState.kind === "connect") {
+      this.hideConnectionPreview();
+      const target = this.connectionDropTarget(dragState, event.clientX, event.clientY);
+      if (target) {
+        await this.createExplicitEdge(dragState.fromCardId, target.card.id, dragState.fromSide, target.side);
+        return;
+      }
+      if (dragState.moved) {
+        this.clearPendingConnection();
+        this.applySelectionClasses();
+        return;
+      }
+      if (dragState.previousPendingFromId && dragState.previousPendingFromId !== dragState.fromCardId) {
+        await this.createExplicitEdge(
+          dragState.previousPendingFromId,
+          dragState.fromCardId,
+          dragState.previousPendingFromSide,
+          dragState.fromSide
+        );
+        return;
+      }
+      this.pendingEdgeFromId = dragState.fromCardId;
+      this.pendingEdgeFromSide = dragState.fromSide;
+      this.updatePendingConnectionPreview(event.clientX, event.clientY);
+      this.applySelectionClasses();
+      return;
+    }
+    if (dragState.kind === "edge-endpoint") {
+      this.hideConnectionPreview();
+      const target = this.endpointDropTarget(dragState, event.clientX, event.clientY);
+      if (target) {
+        await this.reconnectEdgeEndpoint(dragState.edgeId, dragState.endpoint, target.card.id, target.side);
+        return;
+      }
+      if (dragState.moved) {
+        this.renderEdges();
+        this.applySelectionClasses();
+        return;
+      }
+      this.renderEdges();
+      this.applySelectionClasses();
       return;
     }
     if (dragState.kind === "select") {
@@ -2672,7 +2858,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     if (target && isEditableTarget(target)) {
       if (event.key === "Escape") {
         event.preventDefault();
-        this.pendingEdgeFromId = null;
+        this.clearPendingConnection();
         void this.deselectAll();
       }
       return;
@@ -2691,8 +2877,14 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       return;
     }
     if (event.key === "Escape") {
-      this.pendingEdgeFromId = null;
+      this.clearPendingConnection();
+      this.editingEdgeLabelId = null;
       void this.deselectAll();
+      return;
+    }
+    if ((event.key === "Backspace" || event.key === "Delete") && this.selectedEdgeId) {
+      event.preventDefault();
+      void this.deleteEdge(this.selectedEdgeId);
       return;
     }
     if ((event.key === "Backspace" || event.key === "Delete") && this.selectedCardIds.size > 0) {
@@ -2732,6 +2924,12 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     if (target == null ? void 0 : target.closest(".whiteboard-card")) {
       return;
     }
+    if (this.pendingEdgeFromId) {
+      event.preventDefault();
+      this.clearPendingConnection();
+      this.applySelectionClasses();
+      return;
+    }
     if (this.suppressNextContextMenu) {
       event.preventDefault();
       this.suppressNextContextMenu = false;
@@ -2759,6 +2957,13 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       event.preventDefault();
       event.stopPropagation();
       this.suppressNextContextMenu = false;
+      return;
+    }
+    if (this.pendingEdgeFromId) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.clearPendingConnection();
+      this.applySelectionClasses();
       return;
     }
     if (this.selectedCardIds.size > 1) {
@@ -2926,18 +3131,21 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.closeActiveMenu();
   }
   renderEdges() {
+    var _a, _b;
     if (!this.model || !this.edgeSvgEl) {
       return;
     }
     this.edgeSvgEl.empty();
+    (_a = this.edgeOverlayEl) == null ? void 0 : _a.empty();
+    (_b = this.edgeToolboxLayerEl) == null ? void 0 : _b.empty();
     const defs = createSvgElement(this.contentEl, "defs");
     const marker = createSvgElement(this.contentEl, "marker");
-    marker.setAttr("id", "whiteboard-arrowhead");
+    marker.setAttr("id", this.edgeMarkerId);
     marker.setAttr("markerWidth", "10");
     marker.setAttr("markerHeight", "10");
     marker.setAttr("refX", "9");
     marker.setAttr("refY", "3");
-    marker.setAttr("orient", "auto");
+    marker.setAttr("orient", "auto-start-reverse");
     marker.setAttr("markerUnits", "strokeWidth");
     const arrowPath = createSvgElement(this.contentEl, "path");
     arrowPath.setAttr("d", "M0,0 L0,6 L9,3 z");
@@ -2954,19 +3162,25 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       return [];
     }
     const explicit = this.model.edges.map((edge) => ({
+      id: edge.id,
       from: edge.from,
       to: edge.to,
-      label: edge.label
+      label: edge.label,
+      fromSide: edge.fromSide,
+      toSide: edge.toSide,
+      fromArrow: edge.fromArrow,
+      toArrow: edge.toArrow,
+      color: edge.color
     }));
     if (!this.model.settings.mentionEdges) {
       return explicit;
     }
-    const explicitPairs = new Set(explicit.map((edge) => `${edge.from}->${edge.to}`));
-    const mentions = this.mentionEdges().filter((edge) => !explicitPairs.has(`${edge.from}->${edge.to}`));
+    const explicitPairs = new Set(explicit.map((edge) => this.edgePairKey(edge.from, edge.to)));
+    const mentions = this.mentionEdges().filter((edge) => !explicitPairs.has(this.edgePairKey(edge.from, edge.to)));
     return [...explicit, ...mentions];
   }
   mentionEdges() {
-    var _a;
+    var _a, _b;
     if (!this.model) {
       return [];
     }
@@ -2977,6 +3191,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       }
     }
     const edges = [];
+    const seen = /* @__PURE__ */ new Set();
     for (const card of this.model.cards) {
       if (!card.path || card.type !== "note") {
         continue;
@@ -2986,14 +3201,18 @@ var WhiteboardView = class extends import_obsidian7.FileView {
         continue;
       }
       const cache = this.app.metadataCache.getFileCache(file);
-      for (const link of (_a = cache == null ? void 0 : cache.links) != null ? _a : []) {
+      for (const link of [...(_a = cache == null ? void 0 : cache.links) != null ? _a : [], ...(_b = cache == null ? void 0 : cache.embeds) != null ? _b : []]) {
         const target = this.app.metadataCache.getFirstLinkpathDest(link.link, file.path);
         if (!target) {
           continue;
         }
         const targetCard = cardsByPath.get(target.path);
         if (targetCard && targetCard.id !== card.id) {
-          edges.push({ from: card.id, to: targetCard.id, mention: true });
+          const key = `${card.id}->${targetCard.id}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            edges.push({ from: card.id, to: targetCard.id, mention: true });
+          }
         }
       }
     }
@@ -3008,58 +3227,844 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     if (!from || !to) {
       return;
     }
-    const fromSize = this.resolveCardSize(from);
-    const toSize = this.resolveCardSize(to);
-    const start = { x: from.x + fromSize.width, y: from.y + fromSize.height / 2 };
-    const end = { x: to.x, y: to.y + toSize.height / 2 };
-    const dx = Math.max(80, Math.abs(end.x - start.x) * 0.45);
+    const fromCenter = this.cardCenterPoint(from);
+    const toCenter = this.cardCenterPoint(to);
+    const fromSide = this.resolveConnectionSide(from, toCenter, edge.fromSide);
+    const toSide = this.resolveConnectionSide(to, fromCenter, edge.toSide);
+    const start = this.cardSidePoint(from, fromSide);
+    const end = this.cardSidePoint(to, toSide);
+    const isSelected = !edge.mention && edge.id === this.selectedEdgeId;
+    const geometry = this.connectionGeometry(start, end, fromSide, toSide);
+    const pathData = geometry.path;
+    if (edge.id && !edge.mention) {
+      const hitPath = createSvgElement(this.contentEl, "path");
+      hitPath.addClass("whiteboard-edge-hit");
+      hitPath.setAttr("d", pathData);
+      hitPath.setAttr("data-edge-id", edge.id);
+      hitPath.addEventListener("pointerdown", (event) => {
+        if (event.button !== 0) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        void this.selectEdge(edge.id);
+      });
+      hitPath.addEventListener("dblclick", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        void this.startEdgeLabelEdit(edge.id);
+      });
+      hitPath.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        this.showEdgeMenu(event, edge.id);
+      });
+      this.edgeSvgEl.appendChild(hitPath);
+    }
     const path = createSvgElement(this.contentEl, "path");
     path.addClass(edge.mention ? "whiteboard-edge whiteboard-edge-mention" : "whiteboard-edge");
-    path.setAttr("d", `M ${start.x} ${start.y} C ${start.x + dx} ${start.y}, ${end.x - dx} ${end.y}, ${end.x} ${end.y}`);
-    if (!edge.mention) {
-      path.setAttr("marker-end", "url(#whiteboard-arrowhead)");
+    path.toggleClass("is-selected", isSelected);
+    path.setAttr("d", pathData);
+    if (!edge.mention && edge.color) {
+      path.style.stroke = edge.color;
+    }
+    if (!edge.mention && edge.fromArrow) {
+      path.setAttr("marker-start", `url(#${this.edgeMarkerId})`);
+    }
+    if (!edge.mention && edge.toArrow) {
+      path.setAttr("marker-end", `url(#${this.edgeMarkerId})`);
     }
     this.edgeSvgEl.appendChild(path);
-    if (edge.label) {
-      const text = createSvgElement(this.contentEl, "text");
-      text.addClass("whiteboard-edge-label");
-      text.setAttr("x", String((start.x + end.x) / 2));
-      text.setAttr("y", String((start.y + end.y) / 2 - 8));
-      text.setText(edge.label);
-      this.edgeSvgEl.appendChild(text);
+    if (edge.id && !edge.mention) {
+      this.renderEdgeLabelControl(edge.id, edge.label, geometry.midpoint);
+      if (isSelected) {
+        this.renderEdgeEndpointControl(edge.id, "from", start, fromSide, edge.fromArrow === true, edge.color);
+        this.renderEdgeEndpointControl(edge.id, "to", end, toSide, edge.toArrow === true, edge.color);
+        this.renderEdgeToolbox(edge.id, edge, geometry.midpoint);
+      }
     }
   }
-  async handleConnectorClick(card) {
+  renderEdgeLabelControl(edgeId, label, point) {
+    var _a;
+    if (!this.edgeOverlayEl) {
+      return;
+    }
+    const isSelected = edgeId === this.selectedEdgeId;
+    const isEditing = edgeId === this.editingEdgeLabelId;
+    const visibleLabel = (_a = label == null ? void 0 : label.trim()) != null ? _a : "";
+    if (!visibleLabel && !isSelected && !isEditing) {
+      return;
+    }
+    if (isEditing) {
+      const input = this.edgeOverlayEl.createEl("input", {
+        cls: "whiteboard-edge-label-input",
+        attr: {
+          type: "text",
+          value: visibleLabel,
+          "aria-label": "Edge label"
+        }
+      });
+      this.positionEdgeOverlay(input, point);
+      let committed = false;
+      const commit = async () => {
+        if (committed) {
+          return;
+        }
+        committed = true;
+        await this.commitEdgeLabelEdit(edgeId, input.value);
+      };
+      input.addEventListener("pointerdown", (event) => event.stopPropagation());
+      input.addEventListener("click", (event) => event.stopPropagation());
+      input.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        this.showEdgeMenu(event, edgeId);
+      });
+      input.addEventListener("blur", () => {
+        void commit();
+      });
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          input.blur();
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          committed = true;
+          this.editingEdgeLabelId = null;
+          this.pendingEdgeLabelFocusId = null;
+          this.renderEdges();
+        }
+      });
+      if (this.pendingEdgeLabelFocusId === edgeId) {
+        this.pendingEdgeLabelFocusId = null;
+        input.focus();
+        input.select();
+      }
+      return;
+    }
+    const button = this.edgeOverlayEl.createEl("button", {
+      cls: "whiteboard-edge-label-control",
+      attr: {
+        type: "button",
+        title: visibleLabel ? "Edit edge label" : "Add edge label",
+        "aria-label": visibleLabel ? "Edit edge label" : "Add edge label"
+      }
+    });
+    button.toggleClass("is-empty", !visibleLabel);
+    button.toggleClass("is-selected", isSelected);
+    button.setText(visibleLabel);
+    this.positionEdgeOverlay(button, point);
+    button.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (this.selectedEdgeId === edgeId) {
+        void this.startEdgeLabelEdit(edgeId);
+      } else {
+        void this.selectEdge(edgeId);
+      }
+    });
+    button.addEventListener("dblclick", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      void this.startEdgeLabelEdit(edgeId);
+    });
+    button.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.showEdgeMenu(event, edgeId);
+    });
+  }
+  renderEdgeEndpointControl(edgeId, endpoint, point, side, hasArrow, color) {
+    if (!this.edgeOverlayEl) {
+      return;
+    }
+    const handle = this.edgeOverlayEl.createEl("button", {
+      cls: `whiteboard-edge-endpoint whiteboard-edge-endpoint-${side}`,
+      attr: {
+        type: "button",
+        title: hasArrow ? "Hide arrow at this end" : "Show arrow at this end",
+        "aria-label": hasArrow ? "Hide arrow at this end" : "Show arrow at this end",
+        "data-edge-endpoint": endpoint
+      }
+    });
+    if (color) {
+      handle.style.setProperty("--whiteboard-edge-control-color", color);
+    }
+    this.positionEdgeOverlay(handle, point);
+    handle.addEventListener("pointerdown", (event) => this.beginEdgeEndpointDrag(event, edgeId, endpoint));
+    handle.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.showEdgeEndpointMenu(event, edgeId, endpoint);
+    });
+  }
+  renderEdgeToolbox(edgeId, edge, point) {
+    var _a;
+    if (!this.edgeToolboxLayerEl) {
+      return;
+    }
+    const toolbox = this.edgeToolboxLayerEl.createDiv({
+      cls: "whiteboard-edge-toolbox",
+      attr: { "data-edge-id": edgeId }
+    });
+    const arrowGroup = toolbox.createDiv({ cls: "whiteboard-edge-toolbox-group" });
+    this.renderEdgeToolboxArrowButton(arrowGroup, edgeId, "from", edge.fromArrow === true);
+    this.renderEdgeToolboxArrowButton(arrowGroup, edgeId, "to", edge.toArrow === true);
+    const colorGroup = toolbox.createDiv({ cls: "whiteboard-edge-toolbox-group whiteboard-edge-toolbox-colors" });
+    for (const option of EDGE_COLOR_OPTIONS) {
+      const swatch = colorGroup.createEl("button", {
+        cls: "whiteboard-edge-color-swatch",
+        attr: {
+          type: "button",
+          title: option.label,
+          "aria-label": option.label
+        }
+      });
+      swatch.toggleClass("is-active", ((_a = edge.color) != null ? _a : null) === option.value);
+      if (option.swatch) {
+        swatch.style.setProperty("--whiteboard-edge-swatch", option.swatch);
+      } else {
+        swatch.addClass("is-default");
+      }
+      swatch.addEventListener("pointerdown", (event) => event.stopPropagation());
+      swatch.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        void this.setEdgeColor(edgeId, option.value);
+      });
+    }
+    toolbox.addEventListener("pointerdown", (event) => event.stopPropagation());
+    toolbox.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    this.positionEdgeToolbox(toolbox, point);
+  }
+  renderEdgeToolboxArrowButton(parent, edgeId, endpoint, enabled) {
+    const button = parent.createEl("button", {
+      cls: `whiteboard-edge-toolbox-button whiteboard-edge-toolbox-arrow whiteboard-edge-toolbox-arrow-${endpoint}`,
+      attr: {
+        type: "button",
+        title: endpoint === "from" ? "Arrow at first end" : "Arrow at second end",
+        "aria-label": endpoint === "from" ? "Arrow at first end" : "Arrow at second end"
+      }
+    });
+    button.toggleClass("is-active", enabled);
+    (0, import_obsidian7.setIcon)(button, endpoint === "from" ? "arrow-left" : "arrow-right");
+    button.addEventListener("pointerdown", (event) => event.stopPropagation());
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      void this.toggleEdgeEndpointArrow(edgeId, endpoint);
+    });
+  }
+  positionEdgeToolbox(toolbox, point) {
+    if (!this.viewportEl || !this.model) {
+      return;
+    }
+    const viewportPoint = this.worldToViewportPoint(point);
+    const width = this.viewportEl.clientWidth;
+    const height = this.viewportEl.clientHeight;
+    const x = Math.min(Math.max(viewportPoint.x, 28), Math.max(28, width - 28));
+    const y = Math.min(Math.max(viewportPoint.y, 18), Math.max(18, height - 18));
+    const shouldFlipAbove = y > height - 72;
+    toolbox.style.setProperty("--whiteboard-edge-toolbox-x", `${x}px`);
+    toolbox.style.setProperty("--whiteboard-edge-toolbox-y", `${y}px`);
+    toolbox.toggleClass("is-above", shouldFlipAbove);
+  }
+  positionEdgeOverlay(element, point) {
+    element.style.setProperty("--whiteboard-edge-overlay-x", `${point.x}px`);
+    element.style.setProperty("--whiteboard-edge-overlay-y", `${point.y}px`);
+  }
+  async selectEdge(edgeId) {
+    if (!this.findEdge(edgeId)) {
+      return;
+    }
+    if (this.activeEditorCardId) {
+      await this.exitActiveEditor();
+    }
+    this.selectedCardIds.clear();
+    this.clearPendingConnection();
+    this.selectedEdgeId = edgeId;
+    this.editingEdgeLabelId = null;
+    this.pendingEdgeLabelFocusId = null;
+    this.applySelectionClasses();
+    this.renderEdges();
+    this.updateToolbarControls();
+  }
+  async startEdgeLabelEdit(edgeId) {
+    if (!this.findEdge(edgeId)) {
+      return;
+    }
+    await this.selectEdge(edgeId);
+    this.editingEdgeLabelId = edgeId;
+    this.pendingEdgeLabelFocusId = edgeId;
+    this.renderEdges();
+  }
+  async commitEdgeLabelEdit(edgeId, value) {
+    const edge = this.findEdge(edgeId);
+    if (!edge) {
+      return;
+    }
+    const label = value.trim();
+    edge.label = label.length > 0 ? label : void 0;
+    this.editingEdgeLabelId = null;
+    this.pendingEdgeLabelFocusId = null;
+    await this.saveBoardNow();
+    this.renderEdges();
+  }
+  beginEdgeEndpointDrag(event, edgeId, endpoint) {
+    var _a;
+    if (!this.model || event.button !== 0) {
+      return;
+    }
+    const edge = this.findEdge(edgeId);
+    if (!edge) {
+      return;
+    }
+    const movingCard = this.findCard(endpoint === "from" ? edge.from : edge.to);
+    const fixedCard = this.findCard(endpoint === "from" ? edge.to : edge.from);
+    if (!movingCard || !fixedCard) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const handle = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+    (_a = handle == null ? void 0 : handle.setPointerCapture) == null ? void 0 : _a.call(handle, event.pointerId);
+    const fixedSide = endpoint === "from" ? this.resolveConnectionSide(fixedCard, this.cardCenterPoint(movingCard), edge.toSide) : this.resolveConnectionSide(fixedCard, this.cardCenterPoint(movingCard), edge.fromSide);
+    const movingSide = endpoint === "from" ? this.resolveConnectionSide(movingCard, this.cardCenterPoint(fixedCard), edge.fromSide) : this.resolveConnectionSide(movingCard, this.cardCenterPoint(fixedCard), edge.toSide);
+    const movingAnchorClient = this.worldToClientPoint(this.cardSidePoint(movingCard, movingSide));
+    this.selectedCardIds.clear();
+    this.selectedEdgeId = edgeId;
+    this.editingEdgeLabelId = null;
+    this.clearPendingConnection();
+    this.dragState = {
+      kind: "edge-endpoint",
+      edgeId,
+      endpoint,
+      movingCardId: movingCard.id,
+      movingSide,
+      fixedCardId: fixedCard.id,
+      fixedSide,
+      anchorClientX: movingAnchorClient.x,
+      anchorClientY: movingAnchorClient.y,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      currentClientX: event.clientX,
+      currentClientY: event.clientY,
+      targetCardId: null,
+      targetSide: null,
+      moved: false
+    };
+    this.hideConnectionPreview();
+    this.applySelectionClasses();
+  }
+  async toggleEdgeEndpointArrow(edgeId, endpoint) {
+    const edge = this.findEdge(edgeId);
+    if (!edge) {
+      return;
+    }
+    if (endpoint === "from") {
+      edge.fromArrow = !edge.fromArrow;
+    } else {
+      edge.toArrow = !edge.toArrow;
+    }
+    this.selectedEdgeId = edgeId;
+    await this.saveBoardNow();
+    this.renderEdges();
+    this.applySelectionClasses();
+  }
+  async setEdgeColor(edgeId, color) {
+    const edge = this.findEdge(edgeId);
+    if (!edge) {
+      return;
+    }
+    edge.color = color != null ? color : void 0;
+    this.selectedEdgeId = edgeId;
+    await this.saveBoardNow();
+    this.renderEdges();
+    this.applySelectionClasses();
+  }
+  async reconnectEdgeEndpoint(edgeId, endpoint, targetCardId, targetSide) {
     if (!this.model) {
       return;
     }
-    if (!this.pendingEdgeFromId) {
-      this.pendingEdgeFromId = card.id;
-      this.selectedCardId = card.id;
-      this.render();
+    const edge = this.findEdge(edgeId);
+    if (!edge) {
       return;
     }
-    const from = this.pendingEdgeFromId;
-    this.pendingEdgeFromId = null;
-    if (from === card.id) {
-      this.render();
+    const otherCardId = endpoint === "from" ? edge.to : edge.from;
+    const currentCardId = endpoint === "from" ? edge.from : edge.to;
+    const currentSide = endpoint === "from" ? edge.fromSide : edge.toSide;
+    if (targetCardId === otherCardId) {
+      this.renderEdges();
+      this.applySelectionClasses();
       return;
     }
-    if (this.model.edges.some((edge) => edge.from === from && edge.to === card.id)) {
+    if (targetCardId === currentCardId && (!targetSide || targetSide === currentSide)) {
+      this.renderEdges();
+      this.applySelectionClasses();
+      return;
+    }
+    const nextFrom = endpoint === "from" ? targetCardId : edge.from;
+    const nextTo = endpoint === "to" ? targetCardId : edge.to;
+    if (targetCardId !== currentCardId && this.model.edges.some((candidate) => candidate.id !== edgeId && this.edgePairKey(candidate.from, candidate.to) === this.edgePairKey(nextFrom, nextTo))) {
       new import_obsidian7.Notice("Cards are already connected.");
-      this.render();
+      this.renderEdges();
+      this.applySelectionClasses();
       return;
+    }
+    if (endpoint === "from") {
+      edge.from = targetCardId;
+      edge.fromSide = targetSide != null ? targetSide : void 0;
+    } else {
+      edge.to = targetCardId;
+      edge.toSide = targetSide != null ? targetSide : void 0;
+    }
+    this.selectedEdgeId = edgeId;
+    await this.saveBoardNow();
+    this.renderEdges();
+    this.applySelectionClasses();
+  }
+  showEdgeMenu(event, edgeId) {
+    if (!this.findEdge(edgeId)) {
+      return;
+    }
+    void this.selectEdge(edgeId).then(() => {
+      const menu = new import_obsidian7.Menu();
+      menu.addItem((item) => {
+        item.setTitle("Edit label").setIcon("text-cursor-input").onClick(() => {
+          void this.startEdgeLabelEdit(edgeId);
+        });
+      });
+      menu.addItem((item) => {
+        item.setTitle("Delete edge").setIcon("trash-2").onClick(() => {
+          void this.deleteEdge(edgeId);
+        });
+      });
+      this.showManagedMenu(menu, event);
+    });
+  }
+  showEdgeEndpointMenu(event, edgeId, endpoint) {
+    if (!this.findEdge(edgeId)) {
+      return;
+    }
+    void this.selectEdge(edgeId).then(() => {
+      const edge = this.findEdge(edgeId);
+      const hasArrow = endpoint === "from" ? (edge == null ? void 0 : edge.fromArrow) === true : (edge == null ? void 0 : edge.toArrow) === true;
+      const menu = new import_obsidian7.Menu();
+      menu.addItem((item) => {
+        item.setTitle(hasArrow ? "Hide arrow here" : "Show arrow here").setIcon(hasArrow ? "minus" : "arrow-big-down").onClick(() => {
+          void this.toggleEdgeEndpointArrow(edgeId, endpoint);
+        });
+      });
+      menu.addItem((item) => {
+        item.setTitle("Delete edge").setIcon("trash-2").onClick(() => {
+          void this.deleteEdge(edgeId);
+        });
+      });
+      this.showManagedMenu(menu, event);
+    });
+  }
+  beginConnection(event, card, side) {
+    var _a;
+    if (!this.model || event.button !== 0 || !this.canConnectCard(card)) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    this.closeActiveMenu();
+    const previousPendingFromId = this.pendingEdgeFromId;
+    const previousPendingFromSide = this.pendingEdgeFromSide;
+    if (previousPendingFromId && previousPendingFromId !== card.id) {
+      void this.createExplicitEdge(previousPendingFromId, card.id, previousPendingFromSide, side);
+      return;
+    }
+    const connector = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+    (_a = connector == null ? void 0 : connector.setPointerCapture) == null ? void 0 : _a.call(connector, event.pointerId);
+    this.pendingEdgeFromId = card.id;
+    this.pendingEdgeFromSide = side;
+    this.selectedCardId = card.id;
+    this.selectedEdgeId = null;
+    this.editingEdgeLabelId = null;
+    this.dragState = {
+      kind: "connect",
+      fromCardId: card.id,
+      fromSide: side,
+      previousPendingFromId,
+      previousPendingFromSide,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      currentClientX: event.clientX,
+      currentClientY: event.clientY,
+      targetCardId: null,
+      targetSide: null,
+      moved: false
+    };
+    this.updateConnectionPreview(this.dragState);
+    this.applySelectionClasses();
+  }
+  async createExplicitEdge(from, to, fromSide, toSide) {
+    const fromCard = this.findCard(from);
+    const toCard = this.findCard(to);
+    if (!this.model || from === to || !fromCard || !toCard || !this.canConnectCard(fromCard) || !this.canConnectCard(toCard)) {
+      this.clearPendingConnection();
+      this.applySelectionClasses();
+      return false;
+    }
+    if (this.model.edges.some((edge) => this.edgePairKey(edge.from, edge.to) === this.edgePairKey(from, to))) {
+      new import_obsidian7.Notice("Cards are already connected.");
+      this.clearPendingConnection();
+      this.applySelectionClasses();
+      return false;
     }
     const existingIds = new Set(this.model.edges.map((edge) => edge.id));
     this.model.edges.push({
-      id: makeEdgeId(from, card.id, existingIds),
+      id: makeEdgeId(from, to, existingIds),
       from,
-      to: card.id,
-      directed: true,
+      to,
+      fromSide: fromSide != null ? fromSide : void 0,
+      toSide: toSide != null ? toSide : void 0,
+      fromArrow: false,
+      toArrow: true,
       graphMode: "whiteboard-only"
     });
     await this.saveBoardNow();
-    this.render();
+    this.clearPendingConnection();
+    this.setSelectedCardIds([from, to]);
+    this.renderEdges();
+    this.applySelectionClasses();
+    return true;
+  }
+  updateConnectionPreview(dragState) {
+    var _a;
+    if (!this.edgeSvgEl) {
+      return;
+    }
+    const from = this.findCard(dragState.fromCardId);
+    if (!from) {
+      this.hideConnectionPreview();
+      return;
+    }
+    if (!this.edgePreviewEl || !this.edgePreviewEl.isConnected) {
+      this.edgePreviewEl = createSvgElement(this.contentEl, "path");
+      this.edgePreviewEl.addClass("whiteboard-edge-preview");
+      this.edgeSvgEl.appendChild(this.edgePreviewEl);
+    }
+    const start = this.cardSidePoint(from, dragState.fromSide);
+    dragState.targetCardId = null;
+    dragState.targetSide = null;
+    const target = this.connectionTargetFromPoint(dragState.currentClientX, dragState.currentClientY);
+    if (target && target.card.id !== dragState.fromCardId) {
+      const targetSide = (_a = target.side) != null ? _a : this.resolveConnectionSide(target.card, start);
+      dragState.targetCardId = target.card.id;
+      dragState.targetSide = targetSide;
+      const end2 = this.cardSidePoint(target.card, targetSide);
+      this.edgePreviewEl.setAttr("d", this.connectionPath(start, end2, dragState.fromSide, targetSide));
+      return;
+    }
+    const end = this.screenToWorld(dragState.currentClientX, dragState.currentClientY);
+    this.edgePreviewEl.setAttr("d", this.connectionPath(start, end, dragState.fromSide, this.oppositeSide(dragState.fromSide)));
+  }
+  updatePendingConnectionPreview(clientX, clientY) {
+    if (!this.pendingEdgeFromId || !this.pendingEdgeFromSide) {
+      return;
+    }
+    this.updateConnectionPreview({
+      kind: "connect",
+      fromCardId: this.pendingEdgeFromId,
+      fromSide: this.pendingEdgeFromSide,
+      previousPendingFromId: null,
+      previousPendingFromSide: null,
+      startClientX: clientX,
+      startClientY: clientY,
+      currentClientX: clientX,
+      currentClientY: clientY,
+      targetCardId: null,
+      targetSide: null,
+      moved: false
+    });
+  }
+  updateEndpointReconnectPreview(dragState) {
+    var _a;
+    if (!this.edgeSvgEl) {
+      return;
+    }
+    if (!dragState.moved) {
+      this.hideConnectionPreview();
+      return;
+    }
+    const fixedCard = this.findCard(dragState.fixedCardId);
+    if (!fixedCard) {
+      this.hideConnectionPreview();
+      return;
+    }
+    if (!this.edgePreviewEl || !this.edgePreviewEl.isConnected) {
+      this.edgePreviewEl = createSvgElement(this.contentEl, "path");
+      this.edgePreviewEl.addClass("whiteboard-edge-preview");
+      this.edgeSvgEl.appendChild(this.edgePreviewEl);
+    }
+    const fixedPoint = this.cardSidePoint(fixedCard, dragState.fixedSide);
+    dragState.targetCardId = null;
+    dragState.targetSide = null;
+    const withinOriginalAnchorRadius = Math.hypot(dragState.currentClientX - dragState.anchorClientX, dragState.currentClientY - dragState.anchorClientY) <= EDGE_ENDPOINT_EFFECTIVE_RADIUS;
+    if (withinOriginalAnchorRadius) {
+      const cursorPoint2 = this.screenToWorld(dragState.currentClientX, dragState.currentClientY);
+      if (dragState.endpoint === "from") {
+        this.edgePreviewEl.setAttr("d", this.connectionPath(cursorPoint2, fixedPoint, dragState.movingSide, dragState.fixedSide));
+      } else {
+        this.edgePreviewEl.setAttr("d", this.connectionPath(fixedPoint, cursorPoint2, dragState.fixedSide, dragState.movingSide));
+      }
+      return;
+    }
+    const target = this.connectionTargetFromPoint(dragState.currentClientX, dragState.currentClientY);
+    if (target) {
+      const targetSide = (_a = target.side) != null ? _a : this.resolveConnectionSide(target.card, fixedPoint);
+      if (!this.isValidEndpointTarget(dragState, target.card.id, targetSide)) {
+        const cursorPoint2 = this.screenToWorld(dragState.currentClientX, dragState.currentClientY);
+        if (dragState.endpoint === "from") {
+          this.edgePreviewEl.setAttr("d", this.connectionPath(cursorPoint2, fixedPoint, this.oppositeSide(dragState.fixedSide), dragState.fixedSide));
+        } else {
+          this.edgePreviewEl.setAttr("d", this.connectionPath(fixedPoint, cursorPoint2, dragState.fixedSide, this.oppositeSide(dragState.fixedSide)));
+        }
+        return;
+      }
+      dragState.targetCardId = target.card.id;
+      dragState.targetSide = targetSide;
+      const targetPoint = this.cardSidePoint(target.card, targetSide);
+      if (dragState.endpoint === "from") {
+        this.edgePreviewEl.setAttr("d", this.connectionPath(targetPoint, fixedPoint, targetSide, dragState.fixedSide));
+      } else {
+        this.edgePreviewEl.setAttr("d", this.connectionPath(fixedPoint, targetPoint, dragState.fixedSide, targetSide));
+      }
+      return;
+    }
+    const cursorPoint = this.screenToWorld(dragState.currentClientX, dragState.currentClientY);
+    if (dragState.endpoint === "from") {
+      this.edgePreviewEl.setAttr("d", this.connectionPath(cursorPoint, fixedPoint, this.oppositeSide(dragState.fixedSide), dragState.fixedSide));
+    } else {
+      this.edgePreviewEl.setAttr("d", this.connectionPath(fixedPoint, cursorPoint, dragState.fixedSide, this.oppositeSide(dragState.fixedSide)));
+    }
+  }
+  hideConnectionPreview() {
+    var _a;
+    (_a = this.edgePreviewEl) == null ? void 0 : _a.remove();
+    this.edgePreviewEl = null;
+  }
+  connectionDropTarget(dragState, clientX, clientY) {
+    var _a;
+    const fromCard = this.findCard(dragState.fromCardId);
+    const start = fromCard ? this.cardSidePoint(fromCard, dragState.fromSide) : null;
+    const direct = this.connectionTargetFromPoint(clientX, clientY);
+    if (direct && direct.card.id !== dragState.fromCardId) {
+      return {
+        card: direct.card,
+        side: (_a = direct.side) != null ? _a : start ? this.resolveConnectionSide(direct.card, start) : this.nearestCardSide(direct.card, this.screenToWorld(clientX, clientY))
+      };
+    }
+    const cached = this.cachedConnectionTarget(dragState.targetCardId, dragState.targetSide);
+    return cached && cached.card.id !== dragState.fromCardId ? cached : null;
+  }
+  endpointDropTarget(dragState, clientX, clientY) {
+    var _a;
+    const fixedCard = this.findCard(dragState.fixedCardId);
+    const fixedPoint = fixedCard ? this.cardSidePoint(fixedCard, dragState.fixedSide) : null;
+    const direct = this.connectionTargetFromPoint(clientX, clientY);
+    if (direct) {
+      const side = (_a = direct.side) != null ? _a : fixedPoint ? this.resolveConnectionSide(direct.card, fixedPoint) : this.nearestCardSide(direct.card, this.screenToWorld(clientX, clientY));
+      if (!this.isValidEndpointTarget(dragState, direct.card.id, side)) {
+        return null;
+      }
+      return {
+        card: direct.card,
+        side
+      };
+    }
+    const cached = this.cachedConnectionTarget(dragState.targetCardId, dragState.targetSide);
+    return cached && this.isValidEndpointTarget(dragState, cached.card.id, cached.side) ? cached : null;
+  }
+  isValidEndpointTarget(dragState, targetCardId, targetSide) {
+    if (targetCardId === dragState.fixedCardId) {
+      return false;
+    }
+    return targetCardId !== dragState.movingCardId || targetSide !== dragState.movingSide;
+  }
+  cachedConnectionTarget(cardId, side) {
+    if (!cardId || !side) {
+      return null;
+    }
+    const card = this.findCard(cardId);
+    return card && this.canConnectCard(card) ? { card, side } : null;
+  }
+  connectionTargetFromPoint(clientX, clientY) {
+    const element = this.contentEl.ownerDocument.elementFromPoint(clientX, clientY);
+    if (element instanceof HTMLElement) {
+      const cardEl = element.closest(".whiteboard-card");
+      const cardId = cardEl == null ? void 0 : cardEl.getAttr("data-card-id");
+      const card = cardId ? this.findCard(cardId) : null;
+      if (card && this.canConnectCard(card)) {
+        const connectorSide = this.connectionSideFromElement(element);
+        const worldPoint = this.screenToWorld(clientX, clientY);
+        return { card, side: connectorSide != null ? connectorSide : this.nearestCardSide(card, worldPoint) };
+      }
+    }
+    return this.connectionTargetNearAnchor(clientX, clientY);
+  }
+  connectionTargetNearAnchor(clientX, clientY) {
+    if (!this.model) {
+      return null;
+    }
+    let best = null;
+    for (const card of this.model.cards) {
+      if (!this.canConnectCard(card)) {
+        continue;
+      }
+      for (const side of ["top", "right", "bottom", "left"]) {
+        const anchor = this.worldToClientPoint(this.cardSidePoint(card, side));
+        const distance = Math.hypot(clientX - anchor.x, clientY - anchor.y);
+        if (distance <= EDGE_ENDPOINT_EFFECTIVE_RADIUS && (!best || distance < best.distance)) {
+          best = { card, side, distance };
+        }
+      }
+    }
+    return best ? { card: best.card, side: best.side } : null;
+  }
+  connectionSideFromElement(element) {
+    const connector = element.closest(".whiteboard-card-connector");
+    const side = connector == null ? void 0 : connector.getAttr("data-connection-side");
+    return side === "top" || side === "right" || side === "bottom" || side === "left" ? side : null;
+  }
+  cardCenterPoint(card) {
+    const size = this.resolveCardSize(card);
+    return {
+      x: card.x + size.width / 2,
+      y: card.y + size.height / 2
+    };
+  }
+  cardSidePoint(card, side) {
+    const size = this.resolveCardSize(card);
+    if (side === "top") {
+      return { x: card.x + size.width / 2, y: card.y };
+    }
+    if (side === "right") {
+      return { x: card.x + size.width, y: card.y + size.height / 2 };
+    }
+    if (side === "bottom") {
+      return { x: card.x + size.width / 2, y: card.y + size.height };
+    }
+    return { x: card.x, y: card.y + size.height / 2 };
+  }
+  resolveConnectionSide(card, toward, preferred) {
+    if (preferred && preferred !== "auto") {
+      return preferred;
+    }
+    const center = this.cardCenterPoint(card);
+    const dx = toward.x - center.x;
+    const dy = toward.y - center.y;
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      return dx >= 0 ? "right" : "left";
+    }
+    return dy >= 0 ? "bottom" : "top";
+  }
+  nearestCardSide(card, point) {
+    const size = this.resolveCardSize(card);
+    const distances = [
+      { side: "top", distance: Math.abs(point.y - card.y) },
+      { side: "right", distance: Math.abs(point.x - (card.x + size.width)) },
+      { side: "bottom", distance: Math.abs(point.y - (card.y + size.height)) },
+      { side: "left", distance: Math.abs(point.x - card.x) }
+    ];
+    distances.sort((a, b) => a.distance - b.distance);
+    return distances[0].side;
+  }
+  connectionGeometry(start, end, fromSide, toSide) {
+    const fromVector = this.connectionSideVector(fromSide);
+    const toVector = this.connectionSideVector(toSide);
+    const distance = Math.max(72, Math.min(240, Math.hypot(end.x - start.x, end.y - start.y) * 0.42));
+    const c1 = {
+      x: start.x + fromVector.x * distance,
+      y: start.y + fromVector.y * distance
+    };
+    const c2 = {
+      x: end.x + toVector.x * distance,
+      y: end.y + toVector.y * distance
+    };
+    return {
+      path: `M ${start.x} ${start.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${end.x} ${end.y}`,
+      midpoint: this.cubicBezierHalfLengthPoint(start, c1, c2, end)
+    };
+  }
+  connectionPath(start, end, fromSide, toSide) {
+    return this.connectionGeometry(start, end, fromSide, toSide).path;
+  }
+  cubicBezierHalfLengthPoint(start, c1, c2, end) {
+    const samples = 24;
+    const points = [];
+    for (let index = 0; index <= samples; index += 1) {
+      points.push(this.cubicBezierPoint(start, c1, c2, end, index / samples));
+    }
+    let totalLength = 0;
+    const segmentLengths = [];
+    for (let index = 1; index < points.length; index += 1) {
+      const length = Math.hypot(points[index].x - points[index - 1].x, points[index].y - points[index - 1].y);
+      segmentLengths.push(length);
+      totalLength += length;
+    }
+    const targetLength = totalLength / 2;
+    let walked = 0;
+    for (let index = 0; index < segmentLengths.length; index += 1) {
+      const segmentLength = segmentLengths[index];
+      if (walked + segmentLength >= targetLength) {
+        const ratio = segmentLength === 0 ? 0 : (targetLength - walked) / segmentLength;
+        const a = points[index];
+        const b = points[index + 1];
+        return {
+          x: a.x + (b.x - a.x) * ratio,
+          y: a.y + (b.y - a.y) * ratio
+        };
+      }
+      walked += segmentLength;
+    }
+    return this.cubicBezierPoint(start, c1, c2, end, 0.5);
+  }
+  cubicBezierPoint(start, c1, c2, end, t) {
+    const inverse = 1 - t;
+    const a = inverse * inverse * inverse;
+    const b = 3 * inverse * inverse * t;
+    const c = 3 * inverse * t * t;
+    const d = t * t * t;
+    return {
+      x: a * start.x + b * c1.x + c * c2.x + d * end.x,
+      y: a * start.y + b * c1.y + c * c2.y + d * end.y
+    };
+  }
+  connectionSideVector(side) {
+    if (side === "top") {
+      return { x: 0, y: -1 };
+    }
+    if (side === "right") {
+      return { x: 1, y: 0 };
+    }
+    if (side === "bottom") {
+      return { x: 0, y: 1 };
+    }
+    return { x: -1, y: 0 };
+  }
+  oppositeSide(side) {
+    if (side === "top") {
+      return "bottom";
+    }
+    if (side === "right") {
+      return "left";
+    }
+    if (side === "bottom") {
+      return "top";
+    }
+    return "right";
   }
   resizeFromHandle(dragState, deltaX, deltaY) {
     const handle = dragState.handle;
@@ -3120,6 +4125,26 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     }
     await this.deleteCards(selectedIds);
   }
+  async deleteEdge(edgeId) {
+    if (!this.model) {
+      return;
+    }
+    const before = this.model.edges.length;
+    this.model.edges = this.model.edges.filter((edge) => edge.id !== edgeId);
+    if (this.model.edges.length === before) {
+      return;
+    }
+    if (this.selectedEdgeId === edgeId) {
+      this.selectedEdgeId = null;
+    }
+    if (this.editingEdgeLabelId === edgeId) {
+      this.editingEdgeLabelId = null;
+      this.pendingEdgeLabelFocusId = null;
+    }
+    await this.saveBoardNow();
+    this.renderEdges();
+    this.applySelectionClasses();
+  }
   async deleteCard(cardId) {
     if (!this.model) {
       return;
@@ -3149,7 +4174,12 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       this.activeEditorCardId = null;
     }
     if (this.pendingEdgeFromId && cardIdSet.has(this.pendingEdgeFromId)) {
-      this.pendingEdgeFromId = null;
+      this.clearPendingConnection();
+    }
+    if (this.selectedEdgeId && !this.findEdge(this.selectedEdgeId)) {
+      this.selectedEdgeId = null;
+      this.editingEdgeLabelId = null;
+      this.pendingEdgeLabelFocusId = null;
     }
     for (const card of cards) {
       if (card.type === "note" && card.path) {
@@ -3310,7 +4340,12 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       this.pendingRenameCardId = null;
     }
     if (this.pendingEdgeFromId && !this.findCard(this.pendingEdgeFromId)) {
-      this.pendingEdgeFromId = null;
+      this.clearPendingConnection();
+    }
+    if (this.selectedEdgeId && !this.findEdge(this.selectedEdgeId)) {
+      this.selectedEdgeId = null;
+      this.editingEdgeLabelId = null;
+      this.pendingEdgeLabelFocusId = null;
     }
   }
   scheduleBoardDiskSync() {
@@ -3451,6 +4486,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
   async deselectAll() {
     const activeCardId = this.activeEditorCardId;
     const shouldRender = this.needsRenderForInteractionStateReset(activeCardId);
+    const hadSelectedEdge = Boolean(this.selectedEdgeId || this.editingEdgeLabelId);
     if (this.activeEditorCardId) {
       const card = this.findCard(this.activeEditorCardId);
       if (card == null ? void 0 : card.path) {
@@ -3458,10 +4494,13 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       }
       this.embeddedNoteLeaves.blur(this.activeEditorCardId);
     }
-    const hadState = this.selectedCardIds.size > 0 || this.activeEditorCardId || this.pendingEdgeFromId || this.renamingCardId;
+    const hadState = this.selectedCardIds.size > 0 || this.selectedEdgeId || this.editingEdgeLabelId || this.activeEditorCardId || this.pendingEdgeFromId || this.renamingCardId;
     this.selectedCardIds.clear();
+    this.selectedEdgeId = null;
+    this.editingEdgeLabelId = null;
+    this.pendingEdgeLabelFocusId = null;
     this.activeEditorCardId = null;
-    this.pendingEdgeFromId = null;
+    this.clearPendingConnection();
     this.renamingCardId = null;
     this.pendingRenameCardId = null;
     this.pendingFocusPoint = null;
@@ -3469,6 +4508,9 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       if (shouldRender) {
         this.render();
       } else {
+        if (hadSelectedEdge) {
+          this.renderEdges();
+        }
         this.applySelectionClasses();
       }
     }
@@ -3654,6 +4696,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.viewportEl.style.setProperty("--whiteboard-grid-size", `${this.model.settings.gridSize * viewport.zoom}px`);
     this.viewportEl.style.setProperty("--whiteboard-grid-x", `${viewport.x}px`);
     this.viewportEl.style.setProperty("--whiteboard-grid-y", `${viewport.y}px`);
+    this.updateEdgeToolboxPosition();
   }
   applyCardBox(card, element = this.cardElements.get(card.id)) {
     if (!element) {
@@ -3720,7 +4763,16 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     return Array.from(this.selectedCardIds);
   }
   setSelectedCardIds(cardIds) {
+    const hadSelectedEdge = Boolean(this.selectedEdgeId || this.editingEdgeLabelId);
     this.selectedCardIds = new Set(cardIds.filter((cardId) => Boolean(this.findCard(cardId))));
+    if (this.selectedCardIds.size > 0) {
+      this.selectedEdgeId = null;
+      this.editingEdgeLabelId = null;
+      this.pendingEdgeLabelFocusId = null;
+      if (hadSelectedEdge) {
+        this.renderEdges();
+      }
+    }
   }
   isCardSelected(cardId) {
     return this.selectedCardIds.has(cardId);
@@ -3740,7 +4792,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     return selectedCards.every((card) => this.resolveCardColor(card) === firstColor) ? firstColor : "default";
   }
   updateToolbarControls() {
-    var _a;
+    var _a, _b;
     if (!this.rootEl || !this.model) {
       return;
     }
@@ -3750,6 +4802,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       colorSelect.value = this.selectedColorValue();
       colorSelect.disabled = this.selectedCardIds.size === 0;
     }
+    (_b = this.rootEl.querySelector('.whiteboard-toolbar-button[data-whiteboard-action="mention-edges"]')) == null ? void 0 : _b.toggleClass("is-active", this.model.settings.mentionEdges);
   }
   bringCardsToFront(cardIds) {
     if (!this.model || cardIds.length === 0) {
@@ -3811,6 +4864,43 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     var _a, _b;
     return (_b = (_a = this.model) == null ? void 0 : _a.cards.find((card) => card.id === id)) != null ? _b : null;
   }
+  findEdge(id) {
+    var _a, _b;
+    return (_b = (_a = this.model) == null ? void 0 : _a.edges.find((edge) => edge.id === id)) != null ? _b : null;
+  }
+  selectedEdgeMidpoint() {
+    if (!this.selectedEdgeId) {
+      return null;
+    }
+    const edge = this.findEdge(this.selectedEdgeId);
+    if (!edge) {
+      return null;
+    }
+    const from = this.findCard(edge.from);
+    const to = this.findCard(edge.to);
+    if (!from || !to) {
+      return null;
+    }
+    const fromCenter = this.cardCenterPoint(from);
+    const toCenter = this.cardCenterPoint(to);
+    const fromSide = this.resolveConnectionSide(from, toCenter, edge.fromSide);
+    const toSide = this.resolveConnectionSide(to, fromCenter, edge.toSide);
+    const start = this.cardSidePoint(from, fromSide);
+    const end = this.cardSidePoint(to, toSide);
+    return this.connectionGeometry(start, end, fromSide, toSide).midpoint;
+  }
+  updateEdgeToolboxPosition() {
+    var _a;
+    const toolbox = (_a = this.edgeToolboxLayerEl) == null ? void 0 : _a.querySelector(".whiteboard-edge-toolbox");
+    const midpoint = this.selectedEdgeMidpoint();
+    if (!toolbox || !midpoint) {
+      return;
+    }
+    this.positionEdgeToolbox(toolbox, midpoint);
+  }
+  edgePairKey(from, to) {
+    return [from, to].sort().join("<->");
+  }
   nextZ() {
     return this.model ? Math.max(0, ...this.model.cards.map((card) => card.z)) + 1 : 1;
   }
@@ -3822,6 +4912,27 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     return {
       x: (clientX - rect.left - this.model.viewport.x) / this.model.viewport.zoom,
       y: (clientY - rect.top - this.model.viewport.y) / this.model.viewport.zoom
+    };
+  }
+  worldToViewportPoint(point) {
+    if (!this.model) {
+      return point;
+    }
+    return {
+      x: this.model.viewport.x + point.x * this.model.viewport.zoom,
+      y: this.model.viewport.y + point.y * this.model.viewport.zoom
+    };
+  }
+  worldToClientPoint(point) {
+    var _a;
+    const viewportPoint = this.worldToViewportPoint(point);
+    const rect = (_a = this.viewportEl) == null ? void 0 : _a.getBoundingClientRect();
+    if (!rect) {
+      return viewportPoint;
+    }
+    return {
+      x: rect.left + viewportPoint.x,
+      y: rect.top + viewportPoint.y
     };
   }
   viewportCenterWorldPoint() {
@@ -3903,10 +5014,14 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     return Math.max(-120, Math.min(120, delta));
   }
   applySelectionClasses() {
+    var _a, _b, _c;
+    const isConnecting = Boolean(this.pendingEdgeFromId) || ((_a = this.dragState) == null ? void 0 : _a.kind) === "connect" || ((_b = this.dragState) == null ? void 0 : _b.kind) === "edge-endpoint";
+    (_c = this.rootEl) == null ? void 0 : _c.toggleClass("is-connecting", isConnecting);
     for (const [cardId, element] of this.cardElements) {
       element.toggleClass("is-selected", this.isCardSelected(cardId));
       element.toggleClass("is-editing", cardId === this.activeEditorCardId || cardId === this.renamingCardId);
       element.toggleClass("is-edge-source", cardId === this.pendingEdgeFromId);
+      element.toggleClass("is-connection-candidate", isConnecting && cardId !== this.pendingEdgeFromId);
     }
   }
   needsRenderForInteractionStateReset(activeCardId) {
@@ -3944,8 +5059,11 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       this.renderScope = null;
     }
     this.selectionBoxEl = null;
+    this.edgeOverlayEl = null;
     this.cardElements.clear();
     this.cardChromeScopes.clear();
+    this.cardConnectorScopes.clear();
+    this.edgePreviewEl = null;
   }
 };
 function isEditableTarget(target) {

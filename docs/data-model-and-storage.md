@@ -140,7 +140,8 @@ Layout block:
       "from": "wb-card-main-question-a1b2c3",
       "to": "wb-card-concept-a-c3d4e5",
       "label": "expands into",
-      "directed": true,
+      "fromArrow": false,
+      "toArrow": true,
       "graphMode": "whiteboard-only"
     }
   ],
@@ -188,8 +189,11 @@ interface WhiteboardEdge {
   id: string;
   from: string;
   to: string;
+  fromSide?: "top" | "right" | "bottom" | "left" | "auto";
+  toSide?: "top" | "right" | "bottom" | "left" | "auto";
   label?: string;
-  directed: boolean;
+  fromArrow?: boolean;
+  toArrow?: boolean;
   style?: "solid" | "dashed" | "dotted";
   color?: string;
   graphMode?: "whiteboard-only" | "source-note-link";
@@ -197,6 +201,15 @@ interface WhiteboardEdge {
 ```
 
 Legacy `mode: "preview"` values are coerced to Live Preview at runtime.
+
+Edge endpoint semantics:
+
+- `from` and `to` identify stable endpoints and serialization order. They do not define a semantic direction.
+- `fromArrow` controls whether the edge shows an arrowhead pointing into the `from` card.
+- `toArrow` controls whether the edge shows an arrowhead pointing into the `to` card.
+- No arrows means undirected. One arrow visually marks that endpoint as the destination. Two arrows means bidirectional.
+- Legacy `directed: true` edge values should migrate to `fromArrow: false` and `toArrow: true`.
+- Legacy `directed: false` edge values should migrate to both endpoint arrows hidden.
 
 ## Persistence Rule
 

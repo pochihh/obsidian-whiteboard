@@ -48,14 +48,20 @@ The current target is a Heptabase-like note card experience:
 - Auto-add current-folder notes is implemented.
 - Mention edges can be toggled for visible note-to-note wikilinks.
 - Explicit edge data parses, serializes, and renders when present.
+- Connection UX direction is settled as contextual anchors, not a persistent toolbar mode.
+- Selected/focused cards show connection anchors. Multi-selected cards all show anchors.
+- Starting from an anchor enters a temporary connecting state with a live preview edge and destination anchors.
+- Edge arrows are independent endpoint toggles. There is no semantic edge direction field.
+- Explicit edges can be created from anchors, selected, deleted, labeled inline, reconnected by endpoint dragging, and edited from edge menus.
+- Selected edges show a floating toolbox for color and endpoint arrow toggles.
+- Empty-canvas click, right-click, or `Esc` cancels a pending connection.
 
 ## Current Gaps
 
 - Source mode needs manual QA inside cards after embedded view-state hardening.
 - Embedded note editing needs performance testing with many cards.
-- Connection mode is not implemented. Connector anchors are hidden until that mode exists.
-- Edge labels, edge deletion, and edge menu UX are not implemented.
 - Add-mentioned-notes, add-linked-notes, and add-backlinks commands are not implemented.
+- Promoting inferred mention edges into explicit edges is not implemented.
 - Alignment and tidy commands are not implemented.
 - Card style actions for `Set as note default` and `Clear board override` are not implemented.
 - Stored settings for new note template path and naming pattern still need settings UI exposure.
@@ -65,8 +71,8 @@ The current target is a Heptabase-like note card experience:
 
 1. Harden Live Preview and Source mode editing in embedded note cards.
 2. Add settings UI for new note template path and new note naming pattern.
-3. Build connection mode for explicit edges, including labels and deletion.
-4. Add command surfaces for mentioned notes, backlinks, and outlinks.
+3. Add command surfaces for mentioned notes, backlinks, and outlinks.
+4. Add promote-mention-edge behavior.
 5. Add alignment and tidy commands that never automatically reflow existing boards.
 6. Add card style actions for note defaults and board override cleanup.
 7. Performance-test many embedded note cards before adding virtualization.

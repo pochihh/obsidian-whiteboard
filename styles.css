@@ -1,3 +1,25 @@
+body.whiteboard-active-view .status-bar {
+  display: none;
+}
+
+.whiteboard-view-container,
+.whiteboard-view-content {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.whiteboard-view-content {
+  display: flex;
+  flex-direction: column;
+  padding: 0 !important;
+}
+
+.whiteboard-view-content > .whiteboard-root {
+  flex: 1 1 auto;
+  height: auto;
+}
+
 .whiteboard-root {
   --whiteboard-surface: var(--background-primary);
   --whiteboard-card-bg: var(--background-primary);
@@ -18,50 +40,67 @@
   overscroll-behavior: none;
 }
 
-.whiteboard-toolbar {
+.whiteboard-floating-toolbar {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 130;
   display: flex;
   align-items: center;
-  gap: 4px;
-  min-height: 40px;
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--background-modifier-border);
+  gap: 3px;
+  min-height: 34px;
+  padding: 4px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
   background: var(--background-secondary);
-  flex: 0 0 auto;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
+  pointer-events: auto;
 }
 
-.whiteboard-toolbar-button {
+.whiteboard-floating-toolbar button.whiteboard-toolbar-button,
+.whiteboard-floating-toolbar .whiteboard-toolbar-button {
+  appearance: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 30px;
   height: 28px;
   padding: 0;
-  border-radius: 6px;
+  border: 0 !important;
+  border-radius: 5px;
+  background: transparent !important;
+  background-color: transparent !important;
   color: var(--text-muted);
+  box-shadow: none !important;
 }
 
-.whiteboard-toolbar-button:hover {
+.whiteboard-floating-toolbar button.whiteboard-toolbar-button:hover,
+.whiteboard-floating-toolbar .whiteboard-toolbar-button:hover {
   color: var(--text-normal);
-  background: var(--background-modifier-hover);
+  background: transparent !important;
+  background-color: transparent !important;
 }
 
-.whiteboard-toolbar-button.is-active {
+.whiteboard-floating-toolbar button.whiteboard-toolbar-button.is-active,
+.whiteboard-floating-toolbar .whiteboard-toolbar-button.is-active {
   color: var(--text-accent);
-  background: var(--background-modifier-hover);
+  background: transparent !important;
+  background-color: transparent !important;
 }
 
-.whiteboard-toolbar-status {
-  margin-left: 8px;
+.whiteboard-floating-toolbar button.whiteboard-toolbar-button:hover svg,
+.whiteboard-floating-toolbar .whiteboard-toolbar-button:hover svg,
+.whiteboard-floating-toolbar button.whiteboard-toolbar-button.is-active svg,
+.whiteboard-floating-toolbar .whiteboard-toolbar-button.is-active svg {
+  stroke-width: 2.4;
+}
+
+.whiteboard-floating-toolbar-status {
+  padding: 0 8px;
   color: var(--text-muted);
   font-size: var(--font-ui-smaller);
+  line-height: 28px;
   white-space: nowrap;
-}
-
-.whiteboard-color-select {
-  margin-left: auto;
-  max-width: 120px;
-  height: 28px;
-  font-size: var(--font-ui-smaller);
 }
 
 .whiteboard-viewport {

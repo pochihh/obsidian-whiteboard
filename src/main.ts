@@ -1,4 +1,4 @@
-import { Menu, Notice, Plugin, TAbstractFile, TFile, TFolder, WorkspaceLeaf } from "obsidian";
+import { MarkdownView, Menu, Notice, Plugin, TAbstractFile, TFile, TFolder, WorkspaceLeaf } from "obsidian";
 import type { ViewState, ViewStateResult } from "obsidian";
 import { around } from "monkey-around";
 import { WhiteboardSettingTab, DEFAULT_SETTINGS } from "./settings";
@@ -28,12 +28,19 @@ export default class WhiteboardPlugin extends Plugin {
 
     this.registerView(VIEW_TYPE_WHITEBOARD, (leaf) => new WhiteboardView(leaf, this));
     this.registerWhiteboardFileOpenPatch();
+    this.registerWhiteboardPaneMenuPatch();
+    this.registerWhiteboardChromeSync();
     this.addSettingTab(new WhiteboardSettingTab(this.app, this));
     this.registerCommands();
     this.registerFileMenu();
     this.app.workspace.onLayoutReady(() => {
       this.switchMarkdownWhiteboardsToWhiteboard();
+      this.syncWhiteboardChrome();
     });
+  }
+
+  onunload(): void {
+    this.setWhiteboardChromeActive(false);
   }
 
   async loadSettings(): Promise<void> {
@@ -87,6 +94,62 @@ export default class WhiteboardPlugin extends Plugin {
         }
       })
     );
+  }
+
+  private registerWhiteboardPaneMenuPatch(): void {
+    const plugin = this;
+
+    this.register(
+      around(MarkdownView.prototype, {
+        onPaneMenu(next) {
+          return function (this: MarkdownView, menu: Menu, source: "more-options" | "tab-header" | string) {
+            next.apply(this, [menu, source]);
+            const file = this.file;
+            if (!(file instanceof TFile) || !isWhiteboardPath(file.path)) {
+              return;
+            }
+            menu.addItem((item) => {
+              item.setTitle("Open as whiteboard").setIcon("layout-dashboard").onClick(() => {
+                void plugin.openWhiteboardFile(file);
+              });
+            });
+          };
+        }
+      })
+    );
+  }
+
+  private registerWhiteboardChromeSync(): void {
+    const doc = this.app.workspace.containerEl.ownerDocument;
+    this.registerDomEvent(doc, "pointerdown", (event) => this.syncWhiteboardChrome(event.target), { capture: true });
+    this.registerDomEvent(doc, "focusin", (event) => this.syncWhiteboardChrome(event.target), { capture: true });
+    this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.syncWhiteboardChrome()));
+    this.registerEvent(this.app.workspace.on("layout-change", () => this.syncWhiteboardChrome()));
+  }
+
+  private syncWhiteboardChrome(target?: EventTarget | null): void {
+    const doc = this.app.workspace.containerEl.ownerDocument;
+    const activeView = this.app.workspace.getActiveViewOfType(WhiteboardView);
+    const activeElement = doc.activeElement;
+    this.setWhiteboardChromeActive(
+      Boolean(activeView) || this.isWhiteboardChromeTarget(target) || this.isWhiteboardChromeTarget(activeElement)
+    );
+  }
+
+  private setWhiteboardChromeActive(active: boolean): void {
+    this.app.workspace.containerEl.ownerDocument.body.toggleClass("whiteboard-active-view", active);
+  }
+
+  private isWhiteboardChromeTarget(target?: EventTarget | null): boolean {
+    if (!target) {
+      return false;
+    }
+    const doc = this.app.workspace.containerEl.ownerDocument;
+    const ElementCtor = doc.defaultView?.Element;
+    if (!ElementCtor || !(target instanceof ElementCtor)) {
+      return false;
+    }
+    return Boolean(target.closest(".whiteboard-view-container, .whiteboard-view-content, .whiteboard-embedded-note-root"));
   }
 
   async openWhiteboardFile(file: TFile): Promise<void> {
@@ -241,7 +304,7 @@ export default class WhiteboardPlugin extends Plugin {
 
     this.addCommand({
       id: "auto-add-folder-notes",
-      name: "Auto-add notes from folder",
+      name: "Import all notes from current folder",
       checkCallback: (checking) => {
         const view = this.getActiveWhiteboardView();
         if (!view) {
@@ -264,21 +327,6 @@ export default class WhiteboardPlugin extends Plugin {
         }
         if (!checking) {
           void view.toggleAutoIncludeCurrentFolder();
-        }
-        return true;
-      }
-    });
-
-    this.addCommand({
-      id: "rescan-folder-cards",
-      name: "Re-scan folder for missing cards",
-      checkCallback: (checking) => {
-        const view = this.getActiveWhiteboardView();
-        if (!view) {
-          return false;
-        }
-        if (!checking) {
-          void view.autoAddFolderNotes();
         }
         return true;
       }

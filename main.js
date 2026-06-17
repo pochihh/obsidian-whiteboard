@@ -1269,44 +1269,26 @@ var TextInputModal = class extends import_obsidian6.Modal {
     await this.onSubmit(value);
   }
 };
-var NotePathModal = class extends import_obsidian6.Modal {
-  constructor(app, onSubmit) {
+var NoteSuggestModal = class extends import_obsidian6.FuzzySuggestModal {
+  constructor(app, excludePaths, onSubmit) {
     super(app);
-    this.path = "";
     this.onSubmit = onSubmit;
+    this.files = app.vault.getMarkdownFiles().filter((file) => !isWhiteboardPath(file.path) && !excludePaths.has(file.path)).sort((a, b) => a.path.localeCompare(b.path));
+    this.setPlaceholder("Search notes");
+    this.emptyStateText = "No notes available";
   }
-  onOpen() {
-    const { contentEl } = this;
-    contentEl.empty();
-    contentEl.createEl("h2", { text: "Add existing note" });
-    new import_obsidian6.Setting(contentEl).setName("Note path").setDesc("Enter a Markdown file path in the vault.").addText((text) => {
-      text.setPlaceholder("Folder/Note.md").onChange((value) => {
-        this.path = value.trim();
-      });
-      text.inputEl.addEventListener("keydown", (event) => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          void this.submit();
-        }
-      });
-      text.inputEl.focus();
-    });
-    new import_obsidian6.Setting(contentEl).addButton((button) => {
-      button.setButtonText("Add").setCta().onClick(() => {
-        void this.submit();
-      });
-    });
+  getItems() {
+    return this.files;
   }
-  onClose() {
-    this.contentEl.empty();
+  getItemText(file) {
+    return `${file.basename} ${file.path}`;
   }
-  async submit() {
-    const requestedPath = this.path.endsWith(".md") ? this.path : `${this.path}.md`;
-    const file = getFile(this.app, requestedPath);
-    if (!file) {
-      return;
-    }
-    this.close();
+  renderSuggestion(result, el) {
+    const file = result.item;
+    el.createDiv({ cls: "suggestion-title", text: file.basename });
+    el.createDiv({ cls: "suggestion-note", text: file.path });
+  }
+  async onChooseItem(file) {
     await this.onSubmit(file);
   }
 };
@@ -1372,6 +1354,8 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.suppressNextContextMenu = false;
     this.plugin = plugin;
     this.embeddedNoteLeaves = new EmbeddedNoteLeafManager(plugin.app);
+    this.containerEl.addClass("whiteboard-view-container");
+    this.contentEl.addClass("whiteboard-view-content");
     this.registerEvent(this.app.vault.on("modify", (file) => this.handleVaultModify(file)));
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.handleVaultRename(file, oldPath)));
     this.registerEvent(this.app.vault.on("delete", (file) => this.handleVaultDelete(file)));
@@ -1403,6 +1387,14 @@ var WhiteboardView = class extends import_obsidian7.FileView {
   getIcon() {
     return "layout-dashboard";
   }
+  onPaneMenu(menu, source) {
+    super.onPaneMenu(menu, source);
+    menu.addItem((item) => {
+      item.setTitle("Open source Markdown").setIcon("file-code-2").onClick(() => {
+        void this.openSourceMarkdown();
+      });
+    });
+  }
   async onLoadFile(file) {
     await this.loadFile(file);
   }
@@ -1415,6 +1407,8 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.closeActiveMenu();
     this.unloadRenderScope();
     this.embeddedNoteLeaves.destroy();
+    this.containerEl.removeClass("whiteboard-view-container");
+    this.contentEl.removeClass("whiteboard-view-content");
     this.contentEl.empty();
   }
   async loadFile(file) {
@@ -1662,8 +1656,12 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     await this.saveBoardNow();
     this.renderNewCards(addedCards);
   }
-  openAddExistingNoteModal() {
-    new NotePathModal(this.app, async (file) => this.addExistingFileCard(file)).open();
+  openAddExistingNoteModal(point) {
+    if (!this.model) {
+      return;
+    }
+    const existingPaths = new Set(this.model.cards.map((card) => card.path).filter((path) => !!path));
+    new NoteSuggestModal(this.app, existingPaths, async (file) => this.addExistingFileCard(file, point)).open();
   }
   openSubWhiteboardModal(point) {
     new TextInputModal(this.app, "New sub-whiteboard", "Methods", "New whiteboard", async (name) => {
@@ -1771,12 +1769,14 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.hideConnectionPreview();
   }
   async toggleGrid() {
+    var _a;
     if (!this.model) {
       return;
     }
     this.model.settings.gridShow = !this.model.settings.gridShow;
     await this.saveBoardNow();
-    this.render();
+    (_a = this.viewportEl) == null ? void 0 : _a.toggleClass("whiteboard-grid-hidden", !this.model.settings.gridShow);
+    this.updateToolbarControls();
   }
   async toggleSnap() {
     if (!this.model) {
@@ -1784,7 +1784,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     }
     this.model.settings.gridSnap = !this.model.settings.gridSnap;
     await this.saveBoardNow();
-    this.render();
+    this.updateToolbarControls();
   }
   zoomToFit() {
     if (!this.model || !this.viewportEl) {
@@ -1831,7 +1831,6 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     scope.load();
     this.rootEl = this.contentEl.createDiv({ cls: "whiteboard-root" });
     this.rootEl.tabIndex = 0;
-    this.renderToolbar(scope, this.rootEl);
     this.viewportEl = this.rootEl.createDiv({ cls: "whiteboard-viewport" });
     this.viewportEl.toggleClass("whiteboard-grid-hidden", !this.model.settings.gridShow);
     this.stageEl = this.viewportEl.createDiv({ cls: "whiteboard-stage" });
@@ -1842,50 +1841,41 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.cardLayerEl = this.stageEl.createDiv({ cls: "whiteboard-card-layer" });
     this.selectionBoxEl = this.stageEl.createDiv({ cls: "whiteboard-selection-box" });
     this.edgeToolboxLayerEl = this.viewportEl.createDiv({ cls: "whiteboard-edge-toolbox-layer" });
+    this.renderFloatingToolbar(scope, this.viewportEl);
     this.applyViewport();
     this.renderCards(scope);
     this.renderEdges();
     this.registerSurfaceEvents(scope);
     this.applySelectionClasses();
   }
-  renderToolbar(scope, root) {
+  renderFloatingToolbar(scope, root) {
     if (!this.model) {
       return;
     }
-    const toolbar = root.createDiv({ cls: "whiteboard-toolbar" });
-    this.addToolbarButton(scope, toolbar, "square-pen", "New note card", () => this.createNoteCardAt());
-    this.addToolbarButton(scope, toolbar, "file-plus-2", "Add existing note", () => this.openAddExistingNoteModal());
-    this.addToolbarButton(scope, toolbar, "folder-plus", "New sub-whiteboard", () => this.openSubWhiteboardModal());
-    this.addToolbarButton(scope, toolbar, "folder-sync", "Auto-add notes from folder", () => this.autoAddFolderNotes());
+    const toolbar = root.createDiv({ cls: "whiteboard-floating-toolbar" });
+    scope.registerDomEvent(toolbar, "pointerdown", (event) => event.stopPropagation());
+    scope.registerDomEvent(toolbar, "contextmenu", (event) => event.stopPropagation());
+    const status = toolbar.createDiv({ cls: "whiteboard-floating-toolbar-status" });
+    status.setText(`${this.model.cards.length} cards`);
+    this.addToolbarButton(scope, toolbar, "maximize", "Zoom to fit", () => this.zoomToFit());
+    this.addToolbarButton(scope, toolbar, "layout-grid", "Toggle grid", () => this.toggleGrid(), {
+      action: "grid",
+      active: this.model.settings.gridShow
+    });
+    this.addToolbarButton(scope, toolbar, "magnet", "Toggle snap", () => this.toggleSnap(), {
+      action: "snap",
+      active: this.model.settings.gridSnap
+    });
     this.addToolbarButton(scope, toolbar, "message-square-more", "Toggle mention edges", () => this.toggleMentionEdges(), {
       action: "mention-edges",
       active: this.model.settings.mentionEdges
     });
-    this.addToolbarButton(scope, toolbar, "grid-2x2", "Toggle grid", () => this.toggleGrid());
-    this.addToolbarButton(scope, toolbar, "magnet", "Toggle snap", () => this.toggleSnap());
-    this.addToolbarButton(scope, toolbar, "maximize", "Zoom to fit", () => this.zoomToFit());
-    this.addToolbarButton(scope, toolbar, "file-code-2", "Open source Markdown", () => this.openSourceMarkdown());
-    const status = toolbar.createDiv({ cls: "whiteboard-toolbar-status" });
-    status.setText(`${this.model.cards.length} cards`);
-    const colorSelect = toolbar.createEl("select", {
-      cls: "whiteboard-color-select",
-      attr: { "aria-label": "Selected card color" }
-    });
-    for (const color of ["default", "yellow", "green", "blue", "red", "purple"]) {
-      colorSelect.createEl("option", { value: color, text: color });
-    }
-    colorSelect.value = this.selectedColorValue();
-    colorSelect.disabled = this.selectedCardIds.size === 0;
-    scope.registerDomEvent(colorSelect, "change", () => {
-      void this.setSelectedCardColor(colorSelect.value);
-    });
   }
   addToolbarButton(scope, parent, icon, label, callback, options) {
     const button = parent.createEl("button", {
-      cls: "whiteboard-toolbar-button",
+      cls: "clickable-icon whiteboard-toolbar-button",
       attr: {
         type: "button",
-        title: label,
         "aria-label": label
       }
     });
@@ -2049,7 +2039,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
   renderCardMenuButton(scope, cardEl, card) {
     const menuButton = cardEl.createEl("button", {
       cls: "whiteboard-card-menu-button",
-      attr: { type: "button", title: "Card menu", "aria-label": "Card menu" }
+      attr: { type: "button", "aria-label": "Card menu" }
     });
     (0, import_obsidian7.setIcon)(menuButton, "ellipsis-vertical");
     scope.registerDomEvent(menuButton, "click", (event) => {
@@ -2093,7 +2083,6 @@ var WhiteboardView = class extends import_obsidian7.FileView {
         cls: `whiteboard-card-connector whiteboard-card-connector-${side}`,
         attr: {
           type: "button",
-          title: "Connect card",
           "aria-label": `Connect from ${side} side`,
           "data-connection-side": side
         }
@@ -3010,7 +2999,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     });
     menu.addItem((item) => {
       item.setTitle("Add existing note").setIcon("file-plus-2").onClick(() => {
-        this.openAddExistingNoteModal();
+        this.openAddExistingNoteModal(point);
       });
     });
     menu.addItem((item) => {
@@ -3020,7 +3009,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     });
     menu.addSeparator();
     menu.addItem((item) => {
-      item.setTitle("Auto-add notes from folder").setIcon("folder-sync").onClick(() => {
+      item.setTitle("Import all notes from current folder").setIcon("folder-sync").onClick(() => {
         void this.autoAddFolderNotes();
       });
     });
@@ -3346,7 +3335,6 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       cls: "whiteboard-edge-label-control",
       attr: {
         type: "button",
-        title: visibleLabel ? "Edit edge label" : "Add edge label",
         "aria-label": visibleLabel ? "Edit edge label" : "Add edge label"
       }
     });
@@ -3386,7 +3374,6 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       cls: `whiteboard-edge-endpoint whiteboard-edge-endpoint-${side}`,
       attr: {
         type: "button",
-        title: hasArrow ? "Hide arrow at this end" : "Show arrow at this end",
         "aria-label": hasArrow ? "Hide arrow at this end" : "Show arrow at this end",
         "data-edge-endpoint": endpoint
       }
@@ -3420,7 +3407,6 @@ var WhiteboardView = class extends import_obsidian7.FileView {
         cls: "whiteboard-edge-color-swatch",
         attr: {
           type: "button",
-          title: option.label,
           "aria-label": option.label
         }
       });
@@ -3449,7 +3435,6 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       cls: `whiteboard-edge-toolbox-button whiteboard-edge-toolbox-arrow whiteboard-edge-toolbox-arrow-${endpoint}`,
       attr: {
         type: "button",
-        title: endpoint === "from" ? "Arrow at first end" : "Arrow at second end",
         "aria-label": endpoint === "from" ? "Arrow at first end" : "Arrow at second end"
       }
     });
@@ -4792,17 +4777,14 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     return selectedCards.every((card) => this.resolveCardColor(card) === firstColor) ? firstColor : "default";
   }
   updateToolbarControls() {
-    var _a, _b;
+    var _a, _b, _c, _d;
     if (!this.rootEl || !this.model) {
       return;
     }
-    (_a = this.rootEl.querySelector(".whiteboard-toolbar-status")) == null ? void 0 : _a.setText(`${this.model.cards.length} cards`);
-    const colorSelect = this.rootEl.querySelector(".whiteboard-color-select");
-    if (colorSelect instanceof HTMLSelectElement) {
-      colorSelect.value = this.selectedColorValue();
-      colorSelect.disabled = this.selectedCardIds.size === 0;
-    }
-    (_b = this.rootEl.querySelector('.whiteboard-toolbar-button[data-whiteboard-action="mention-edges"]')) == null ? void 0 : _b.toggleClass("is-active", this.model.settings.mentionEdges);
+    (_a = this.rootEl.querySelector(".whiteboard-floating-toolbar-status")) == null ? void 0 : _a.setText(`${this.model.cards.length} cards`);
+    (_b = this.rootEl.querySelector('.whiteboard-toolbar-button[data-whiteboard-action="grid"]')) == null ? void 0 : _b.toggleClass("is-active", this.model.settings.gridShow);
+    (_c = this.rootEl.querySelector('.whiteboard-toolbar-button[data-whiteboard-action="snap"]')) == null ? void 0 : _c.toggleClass("is-active", this.model.settings.gridSnap);
+    (_d = this.rootEl.querySelector('.whiteboard-toolbar-button[data-whiteboard-action="mention-edges"]')) == null ? void 0 : _d.toggleClass("is-active", this.model.settings.mentionEdges);
   }
   bringCardsToFront(cardIds) {
     if (!this.model || cardIds.length === 0) {
@@ -5085,12 +5067,18 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
     await this.loadSettings();
     this.registerView(VIEW_TYPE_WHITEBOARD, (leaf) => new WhiteboardView(leaf, this));
     this.registerWhiteboardFileOpenPatch();
+    this.registerWhiteboardPaneMenuPatch();
+    this.registerWhiteboardChromeSync();
     this.addSettingTab(new WhiteboardSettingTab(this.app, this));
     this.registerCommands();
     this.registerFileMenu();
     this.app.workspace.onLayoutReady(() => {
       this.switchMarkdownWhiteboardsToWhiteboard();
+      this.syncWhiteboardChrome();
     });
+  }
+  onunload() {
+    this.setWhiteboardChromeActive(false);
   }
   async loadSettings() {
     this.settings = {
@@ -5138,6 +5126,57 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
         }
       })
     );
+  }
+  registerWhiteboardPaneMenuPatch() {
+    const plugin = this;
+    this.register(
+      around(import_obsidian8.MarkdownView.prototype, {
+        onPaneMenu(next) {
+          return function(menu, source) {
+            next.apply(this, [menu, source]);
+            const file = this.file;
+            if (!(file instanceof import_obsidian8.TFile) || !isWhiteboardPath(file.path)) {
+              return;
+            }
+            menu.addItem((item) => {
+              item.setTitle("Open as whiteboard").setIcon("layout-dashboard").onClick(() => {
+                void plugin.openWhiteboardFile(file);
+              });
+            });
+          };
+        }
+      })
+    );
+  }
+  registerWhiteboardChromeSync() {
+    const doc = this.app.workspace.containerEl.ownerDocument;
+    this.registerDomEvent(doc, "pointerdown", (event) => this.syncWhiteboardChrome(event.target), { capture: true });
+    this.registerDomEvent(doc, "focusin", (event) => this.syncWhiteboardChrome(event.target), { capture: true });
+    this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.syncWhiteboardChrome()));
+    this.registerEvent(this.app.workspace.on("layout-change", () => this.syncWhiteboardChrome()));
+  }
+  syncWhiteboardChrome(target) {
+    const doc = this.app.workspace.containerEl.ownerDocument;
+    const activeView = this.app.workspace.getActiveViewOfType(WhiteboardView);
+    const activeElement = doc.activeElement;
+    this.setWhiteboardChromeActive(
+      Boolean(activeView) || this.isWhiteboardChromeTarget(target) || this.isWhiteboardChromeTarget(activeElement)
+    );
+  }
+  setWhiteboardChromeActive(active) {
+    this.app.workspace.containerEl.ownerDocument.body.toggleClass("whiteboard-active-view", active);
+  }
+  isWhiteboardChromeTarget(target) {
+    var _a;
+    if (!target) {
+      return false;
+    }
+    const doc = this.app.workspace.containerEl.ownerDocument;
+    const ElementCtor = (_a = doc.defaultView) == null ? void 0 : _a.Element;
+    if (!ElementCtor || !(target instanceof ElementCtor)) {
+      return false;
+    }
+    return Boolean(target.closest(".whiteboard-view-container, .whiteboard-view-content, .whiteboard-embedded-note-root"));
   }
   async openWhiteboardFile(file) {
     if (!isWhiteboardPath(file.path)) {
@@ -5278,7 +5317,7 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
     });
     this.addCommand({
       id: "auto-add-folder-notes",
-      name: "Auto-add notes from folder",
+      name: "Import all notes from current folder",
       checkCallback: (checking) => {
         const view = this.getActiveWhiteboardView();
         if (!view) {
@@ -5300,20 +5339,6 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
         }
         if (!checking) {
           void view.toggleAutoIncludeCurrentFolder();
-        }
-        return true;
-      }
-    });
-    this.addCommand({
-      id: "rescan-folder-cards",
-      name: "Re-scan folder for missing cards",
-      checkCallback: (checking) => {
-        const view = this.getActiveWhiteboardView();
-        if (!view) {
-          return false;
-        }
-        if (!checking) {
-          void view.autoAddFolderNotes();
         }
         return true;
       }

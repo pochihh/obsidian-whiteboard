@@ -36,7 +36,7 @@ import {
   uniqueMarkdownPath,
   whiteboardTitleFromPath
 } from "./path";
-import { NotePathModal, TextInputModal } from "./modals";
+import { NoteSuggestModal, TextInputModal } from "./modals";
 
 type DragState =
   | {
@@ -202,6 +202,8 @@ export class WhiteboardView extends FileView {
     super(leaf);
     this.plugin = plugin;
     this.embeddedNoteLeaves = new EmbeddedNoteLeafManager(plugin.app);
+    this.containerEl.addClass("whiteboard-view-container");
+    this.contentEl.addClass("whiteboard-view-content");
     this.registerEvent(this.app.vault.on("modify", (file) => this.handleVaultModify(file)));
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.handleVaultRename(file, oldPath)));
     this.registerEvent(this.app.vault.on("delete", (file) => this.handleVaultDelete(file)));
@@ -238,6 +240,15 @@ export class WhiteboardView extends FileView {
     return "layout-dashboard";
   }
 
+  onPaneMenu(menu: Menu, source: "more-options" | "tab-header" | string): void {
+    super.onPaneMenu(menu, source);
+    menu.addItem((item) => {
+      item.setTitle("Open source Markdown").setIcon("file-code-2").onClick(() => {
+        void this.openSourceMarkdown();
+      });
+    });
+  }
+
   async onLoadFile(file: TFile): Promise<void> {
     await this.loadFile(file);
   }
@@ -252,6 +263,8 @@ export class WhiteboardView extends FileView {
     this.closeActiveMenu();
     this.unloadRenderScope();
     this.embeddedNoteLeaves.destroy();
+    this.containerEl.removeClass("whiteboard-view-container");
+    this.contentEl.removeClass("whiteboard-view-content");
     this.contentEl.empty();
   }
 
@@ -530,8 +543,12 @@ export class WhiteboardView extends FileView {
     this.renderNewCards(addedCards);
   }
 
-  openAddExistingNoteModal(): void {
-    new NotePathModal(this.app, async (file) => this.addExistingFileCard(file)).open();
+  openAddExistingNoteModal(point?: Point): void {
+    if (!this.model) {
+      return;
+    }
+    const existingPaths = new Set(this.model.cards.map((card) => card.path).filter((path): path is string => !!path));
+    new NoteSuggestModal(this.app, existingPaths, async (file) => this.addExistingFileCard(file, point)).open();
   }
 
   openSubWhiteboardModal(point?: Point): void {
@@ -662,7 +679,8 @@ export class WhiteboardView extends FileView {
     }
     this.model.settings.gridShow = !this.model.settings.gridShow;
     await this.saveBoardNow();
-    this.render();
+    this.viewportEl?.toggleClass("whiteboard-grid-hidden", !this.model.settings.gridShow);
+    this.updateToolbarControls();
   }
 
   async toggleSnap(): Promise<void> {
@@ -671,7 +689,7 @@ export class WhiteboardView extends FileView {
     }
     this.model.settings.gridSnap = !this.model.settings.gridSnap;
     await this.saveBoardNow();
-    this.render();
+    this.updateToolbarControls();
   }
 
   zoomToFit(): void {
@@ -724,7 +742,6 @@ export class WhiteboardView extends FileView {
 
     this.rootEl = this.contentEl.createDiv({ cls: "whiteboard-root" });
     this.rootEl.tabIndex = 0;
-    this.renderToolbar(scope, this.rootEl);
 
     this.viewportEl = this.rootEl.createDiv({ cls: "whiteboard-viewport" });
     this.viewportEl.toggleClass("whiteboard-grid-hidden", !this.model.settings.gridShow);
@@ -736,6 +753,7 @@ export class WhiteboardView extends FileView {
     this.cardLayerEl = this.stageEl.createDiv({ cls: "whiteboard-card-layer" });
     this.selectionBoxEl = this.stageEl.createDiv({ cls: "whiteboard-selection-box" });
     this.edgeToolboxLayerEl = this.viewportEl.createDiv({ cls: "whiteboard-edge-toolbox-layer" });
+    this.renderFloatingToolbar(scope, this.viewportEl);
 
     this.applyViewport();
     this.renderCards(scope);
@@ -744,39 +762,28 @@ export class WhiteboardView extends FileView {
     this.applySelectionClasses();
   }
 
-  private renderToolbar(scope: Component, root: HTMLElement): void {
+  private renderFloatingToolbar(scope: Component, root: HTMLElement): void {
     if (!this.model) {
       return;
     }
 
-    const toolbar = root.createDiv({ cls: "whiteboard-toolbar" });
-    this.addToolbarButton(scope, toolbar, "square-pen", "New note card", () => this.createNoteCardAt());
-    this.addToolbarButton(scope, toolbar, "file-plus-2", "Add existing note", () => this.openAddExistingNoteModal());
-    this.addToolbarButton(scope, toolbar, "folder-plus", "New sub-whiteboard", () => this.openSubWhiteboardModal());
-    this.addToolbarButton(scope, toolbar, "folder-sync", "Auto-add notes from folder", () => this.autoAddFolderNotes());
+    const toolbar = root.createDiv({ cls: "whiteboard-floating-toolbar" });
+    scope.registerDomEvent(toolbar, "pointerdown", (event) => event.stopPropagation());
+    scope.registerDomEvent(toolbar, "contextmenu", (event) => event.stopPropagation());
+    const status = toolbar.createDiv({ cls: "whiteboard-floating-toolbar-status" });
+    status.setText(`${this.model.cards.length} cards`);
+    this.addToolbarButton(scope, toolbar, "maximize", "Zoom to fit", () => this.zoomToFit());
+    this.addToolbarButton(scope, toolbar, "layout-grid", "Toggle grid", () => this.toggleGrid(), {
+      action: "grid",
+      active: this.model.settings.gridShow
+    });
+    this.addToolbarButton(scope, toolbar, "magnet", "Toggle snap", () => this.toggleSnap(), {
+      action: "snap",
+      active: this.model.settings.gridSnap
+    });
     this.addToolbarButton(scope, toolbar, "message-square-more", "Toggle mention edges", () => this.toggleMentionEdges(), {
       action: "mention-edges",
       active: this.model.settings.mentionEdges
-    });
-    this.addToolbarButton(scope, toolbar, "grid-2x2", "Toggle grid", () => this.toggleGrid());
-    this.addToolbarButton(scope, toolbar, "magnet", "Toggle snap", () => this.toggleSnap());
-    this.addToolbarButton(scope, toolbar, "maximize", "Zoom to fit", () => this.zoomToFit());
-    this.addToolbarButton(scope, toolbar, "file-code-2", "Open source Markdown", () => this.openSourceMarkdown());
-
-    const status = toolbar.createDiv({ cls: "whiteboard-toolbar-status" });
-    status.setText(`${this.model.cards.length} cards`);
-
-    const colorSelect = toolbar.createEl("select", {
-      cls: "whiteboard-color-select",
-      attr: { "aria-label": "Selected card color" }
-    });
-    for (const color of ["default", "yellow", "green", "blue", "red", "purple"] as CardColor[]) {
-      colorSelect.createEl("option", { value: color, text: color });
-    }
-    colorSelect.value = this.selectedColorValue();
-    colorSelect.disabled = this.selectedCardIds.size === 0;
-    scope.registerDomEvent(colorSelect, "change", () => {
-      void this.setSelectedCardColor(colorSelect.value as CardColor);
     });
   }
 
@@ -789,10 +796,9 @@ export class WhiteboardView extends FileView {
     options?: { action?: string; active?: boolean }
   ): void {
     const button = parent.createEl("button", {
-      cls: "whiteboard-toolbar-button",
+      cls: "clickable-icon whiteboard-toolbar-button",
       attr: {
         type: "button",
-        title: label,
         "aria-label": label
       }
     });
@@ -973,7 +979,7 @@ export class WhiteboardView extends FileView {
   private renderCardMenuButton(scope: Component, cardEl: HTMLElement, card: WhiteboardCard): void {
     const menuButton = cardEl.createEl("button", {
       cls: "whiteboard-card-menu-button",
-      attr: { type: "button", title: "Card menu", "aria-label": "Card menu" }
+      attr: { type: "button", "aria-label": "Card menu" }
     });
     setIcon(menuButton, "ellipsis-vertical");
     scope.registerDomEvent(menuButton, "click", (event) => {
@@ -1022,7 +1028,6 @@ export class WhiteboardView extends FileView {
         cls: `whiteboard-card-connector whiteboard-card-connector-${side}`,
         attr: {
           type: "button",
-          title: "Connect card",
           "aria-label": `Connect from ${side} side`,
           "data-connection-side": side
         }
@@ -2077,7 +2082,7 @@ export class WhiteboardView extends FileView {
     });
     menu.addItem((item) => {
       item.setTitle("Add existing note").setIcon("file-plus-2").onClick(() => {
-        this.openAddExistingNoteModal();
+        this.openAddExistingNoteModal(point);
       });
     });
     menu.addItem((item) => {
@@ -2087,7 +2092,7 @@ export class WhiteboardView extends FileView {
     });
     menu.addSeparator();
     menu.addItem((item) => {
-      item.setTitle("Auto-add notes from folder").setIcon("folder-sync").onClick(() => {
+      item.setTitle("Import all notes from current folder").setIcon("folder-sync").onClick(() => {
         void this.autoAddFolderNotes();
       });
     });
@@ -2440,7 +2445,6 @@ export class WhiteboardView extends FileView {
       cls: "whiteboard-edge-label-control",
       attr: {
         type: "button",
-        title: visibleLabel ? "Edit edge label" : "Add edge label",
         "aria-label": visibleLabel ? "Edit edge label" : "Add edge label"
       }
     });
@@ -2489,7 +2493,6 @@ export class WhiteboardView extends FileView {
       cls: `whiteboard-edge-endpoint whiteboard-edge-endpoint-${side}`,
       attr: {
         type: "button",
-        title: hasArrow ? "Hide arrow at this end" : "Show arrow at this end",
         "aria-label": hasArrow ? "Hide arrow at this end" : "Show arrow at this end",
         "data-edge-endpoint": endpoint
       }
@@ -2525,7 +2528,6 @@ export class WhiteboardView extends FileView {
         cls: "whiteboard-edge-color-swatch",
         attr: {
           type: "button",
-          title: option.label,
           "aria-label": option.label
         }
       });
@@ -2556,7 +2558,6 @@ export class WhiteboardView extends FileView {
       cls: `whiteboard-edge-toolbox-button whiteboard-edge-toolbox-arrow whiteboard-edge-toolbox-arrow-${endpoint}`,
       attr: {
         type: "button",
-        title: endpoint === "from" ? "Arrow at first end" : "Arrow at second end",
         "aria-label": endpoint === "from" ? "Arrow at first end" : "Arrow at second end"
       }
     });
@@ -4076,12 +4077,13 @@ export class WhiteboardView extends FileView {
     if (!this.rootEl || !this.model) {
       return;
     }
-    this.rootEl.querySelector(".whiteboard-toolbar-status")?.setText(`${this.model.cards.length} cards`);
-    const colorSelect = this.rootEl.querySelector(".whiteboard-color-select");
-    if (colorSelect instanceof HTMLSelectElement) {
-      colorSelect.value = this.selectedColorValue();
-      colorSelect.disabled = this.selectedCardIds.size === 0;
-    }
+    this.rootEl.querySelector(".whiteboard-floating-toolbar-status")?.setText(`${this.model.cards.length} cards`);
+    this.rootEl
+      .querySelector<HTMLElement>('.whiteboard-toolbar-button[data-whiteboard-action="grid"]')
+      ?.toggleClass("is-active", this.model.settings.gridShow);
+    this.rootEl
+      .querySelector<HTMLElement>('.whiteboard-toolbar-button[data-whiteboard-action="snap"]')
+      ?.toggleClass("is-active", this.model.settings.gridSnap);
     this.rootEl
       .querySelector<HTMLElement>('.whiteboard-toolbar-button[data-whiteboard-action="mention-edges"]')
       ?.toggleClass("is-active", this.model.settings.mentionEdges);

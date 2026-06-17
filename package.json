@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "node esbuild.config.mjs --watch",
     "build": "tsc --noEmit --skipLibCheck && node esbuild.config.mjs production",
-    "check": "npm run build",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "check": "npm run lint && npm run build",
     "install-test-vault": "node scripts/install-test-vault.mjs \"/Users/toby/Test Vault\""
   },
   "keywords": [
@@ -18,11 +20,16 @@
   "author": "Toby",
   "license": "MIT",
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/node": "^20.14.10",
     "builtin-modules": "^3.3.0",
     "esbuild": "^0.21.5",
-    "obsidian": "^1.6.7",
-    "typescript": "^5.5.3"
+    "eslint": "^10.5.0",
+    "eslint-plugin-obsidianmd": "^0.3.0",
+    "globals": "^17.6.0",
+    "obsidian": "^1.13.1",
+    "typescript": "^5.5.3",
+    "typescript-eslint": "^8.61.1"
   },
   "dependencies": {
     "monkey-around": "^3.0.0"

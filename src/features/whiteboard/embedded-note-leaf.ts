@@ -220,12 +220,7 @@ export class EmbeddedNoteLeafManager {
     rootSplit.getRoot = () => root;
     rootSplit.getContainer = () => root?.getContainer?.() ?? this.app.workspace;
 
-    if (rootSplit.containerEl) {
-      rootSplit.containerEl.style.width = "100%";
-      rootSplit.containerEl.style.height = "100%";
-      rootSplit.containerEl.style.borderRadius = "inherit";
-      rootSplit.containerEl.style.overflow = "hidden";
-    }
+    rootSplit.containerEl?.addClass("whiteboard-embedded-note-split");
     return rootSplit;
   }
 
@@ -241,9 +236,6 @@ export class EmbeddedNoteLeafManager {
     rootEl.addClass("is-editing");
     rootEl.toggleClass("is-source-mode", mounted.mode === "source");
     rootEl.toggleClass("is-live-preview-mode", mounted.mode === "live-preview");
-    for (const element of Array.from(rootEl.querySelectorAll<HTMLElement>(".view-header, .inline-title"))) {
-      element.style.display = "none";
-    }
   }
 
   private async applyMarkdownEditState(mounted: MountedNoteLeaf, mode: EmbeddedNoteMode): Promise<void> {

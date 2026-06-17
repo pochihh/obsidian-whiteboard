@@ -33,7 +33,7 @@ export function splitFrontmatter(content: string): FrontmatterSplit {
   const frontmatterText = content.slice(4, end);
   let frontmatter: Record<string, unknown> = {};
   try {
-    const parsed = parseYaml(frontmatterText);
+    const parsed: unknown = parseYaml(frontmatterText);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       frontmatter = parsed as Record<string, unknown>;
     }

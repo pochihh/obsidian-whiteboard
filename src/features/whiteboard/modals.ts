@@ -89,7 +89,7 @@ export class NoteSuggestModal extends FuzzySuggestModal<TFile> {
     el.createDiv({ cls: "suggestion-note", text: file.path });
   }
 
-  async onChooseItem(file: TFile): Promise<void> {
-    await this.onSubmit(file);
+  onChooseItem(file: TFile): void {
+    void this.onSubmit(file);
   }
 }

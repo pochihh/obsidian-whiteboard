@@ -38,7 +38,7 @@ export class WhiteboardSettingTab extends PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
 
-    new Setting(containerEl).setName("Whiteboard files").setHeading();
+    new Setting(containerEl).setName("Files").setHeading();
 
     new Setting(containerEl)
       .setName("Default filename mode")

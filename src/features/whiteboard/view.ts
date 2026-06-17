@@ -14,7 +14,7 @@ import {
   type WorkspaceLeaf
 } from "obsidian";
 import type WhiteboardPlugin from "../../main";
-import type { CardColor, NoteDocument, ViewportState, WhiteboardCard, WhiteboardEdge, WhiteboardModel } from "../../types";
+import type { CardColor, NoteDocument, WhiteboardCard, WhiteboardEdge, WhiteboardModel } from "../../types";
 import { VIEW_TYPE_WHITEBOARD } from "../../types";
 import { boardBounds, cardSize, findOpenPosition, snapPoint, snapSize, type Point, type Size } from "./layout";
 import { parseNoteDocument, serializeNoteDocument } from "./markdown";
@@ -211,7 +211,8 @@ export class WhiteboardView extends FileView {
   }
 
   private get selectedCardId(): string | null {
-    return this.selectedCardIds.values().next().value ?? null;
+    const selected = this.selectedCardIds.values().next();
+    return selected.done ? null : selected.value;
   }
 
   private set selectedCardId(cardId: string | null) {
@@ -240,8 +241,8 @@ export class WhiteboardView extends FileView {
     return "layout-dashboard";
   }
 
-  onPaneMenu(menu: Menu, source: "more-options" | "tab-header" | string): void {
-    super.onPaneMenu(menu, source);
+  onPaneMenu(menu: Menu, _source: string): void {
+    super.onPaneMenu(menu, _source);
     menu.addItem((item) => {
       item.setTitle("Open source Markdown").setIcon("file-code-2").onClick(() => {
         void this.openSourceMarkdown();
@@ -1089,7 +1090,7 @@ export class WhiteboardView extends FileView {
   ): Promise<void> {
     const initialMode = this.cardEditMode(card);
     this.mountingEmbeddedCardIds.add(card.id);
-    let mounted = false;
+    let mounted: boolean;
     try {
       mounted = await this.embeddedNoteLeaves.mount(card.id, file, host, this.contentEl.ownerDocument, scope, initialMode);
     } finally {
@@ -2370,7 +2371,7 @@ export class WhiteboardView extends FileView {
     this.edgeSvgEl.appendChild(path);
 
     if (edge.id && !edge.mention) {
-      this.renderEdgeLabelControl(edge.id, edge.label, geometry.midpoint);
+      this.renderEdgeLabelControl(edge.id, edge.label, geometry.midpoint, edge.color);
       if (isSelected) {
         this.renderEdgeEndpointControl(edge.id, "from", start, fromSide, edge.fromArrow === true, edge.color);
         this.renderEdgeEndpointControl(edge.id, "to", end, toSide, edge.toArrow === true, edge.color);
@@ -2379,7 +2380,7 @@ export class WhiteboardView extends FileView {
     }
   }
 
-  private renderEdgeLabelControl(edgeId: string, label: string | undefined, point: Point): void {
+  private renderEdgeLabelControl(edgeId: string, label: string | undefined, point: Point, color: string | undefined): void {
     if (!this.edgeOverlayEl) {
       return;
     }
@@ -2400,6 +2401,10 @@ export class WhiteboardView extends FileView {
           "aria-label": "Edge label"
         }
       });
+      if (color) {
+        input.style.setProperty("--whiteboard-edge-label-color", color);
+      }
+      input.style.setProperty("--whiteboard-edge-label-edit-width", `${this.edgeLabelEditWidth(visibleLabel)}px`);
       this.positionEdgeOverlay(input, point);
 
       let committed = false;
@@ -2451,6 +2456,9 @@ export class WhiteboardView extends FileView {
     button.toggleClass("is-empty", !visibleLabel);
     button.toggleClass("is-selected", isSelected);
     button.setText(visibleLabel);
+    if (color) {
+      button.style.setProperty("--whiteboard-edge-label-color", color);
+    }
     this.positionEdgeOverlay(button, point);
     button.addEventListener("pointerdown", (event) => {
       event.preventDefault();
@@ -2475,6 +2483,10 @@ export class WhiteboardView extends FileView {
       event.stopPropagation();
       this.showEdgeMenu(event, edgeId);
     });
+  }
+
+  private edgeLabelEditWidth(label: string): number {
+    return Math.min(220, Math.max(44, label.length * 8 + 22));
   }
 
   private renderEdgeEndpointControl(
@@ -4386,9 +4398,10 @@ export class WhiteboardView extends FileView {
 }
 
 function isEditableTarget(target: HTMLElement): boolean {
+  const win = target.ownerDocument.defaultView;
+  const isTextInput = win ? target.instanceOf(win.HTMLInputElement) || target.instanceOf(win.HTMLTextAreaElement) : false;
   return (
-    target instanceof HTMLInputElement ||
-    target instanceof HTMLTextAreaElement ||
+    isTextInput ||
     target.isContentEditable ||
     Boolean(target.closest(".cm-editor, .markdown-source-view"))
   );

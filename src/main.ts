@@ -102,17 +102,20 @@ export default class WhiteboardPlugin extends Plugin {
     this.register(
       around(MarkdownView.prototype, {
         onPaneMenu(next) {
-          return function (this: MarkdownView, menu: Menu, source: "more-options" | "tab-header" | string) {
-            next.apply(this, [menu, source]);
+          return function (this: MarkdownView, menu: Menu, _source: string) {
             const file = this.file;
-            if (!(file instanceof TFile) || !isWhiteboardPath(file.path)) {
-              return;
-            }
-            menu.addItem((item) => {
-              item.setTitle("Open as whiteboard").setIcon("layout-dashboard").onClick(() => {
-                void plugin.openWhiteboardFile(file);
+            if (file instanceof TFile && isWhiteboardPath(file.path)) {
+              menu.addItem((item) => {
+                item
+                  .setTitle("Open whiteboard view")
+                  .setIcon("layout-dashboard")
+                  .setSection("open")
+                  .onClick(() => {
+                    void plugin.openWhiteboardFile(file);
+                  });
               });
-            });
+            }
+            next.apply(this, [menu, _source]);
           };
         }
       })
@@ -211,16 +214,16 @@ export default class WhiteboardPlugin extends Plugin {
 
   private registerCommands(): void {
     this.addCommand({
-      id: "create-whiteboard-current-folder",
-      name: "Create new whiteboard in current folder",
+      id: "create-board-current-folder",
+      name: "Create board in current folder",
       callback: () => {
         void this.createOrOpenWhiteboardForFolder(this.activeFolderPath());
       }
     });
 
     this.addCommand({
-      id: "open-current-whiteboard",
-      name: "Open current whiteboard",
+      id: "open-current-board",
+      name: "Open current board",
       callback: () => {
         void this.openCurrentWhiteboard();
       }
@@ -257,8 +260,8 @@ export default class WhiteboardPlugin extends Plugin {
     });
 
     this.addCommand({
-      id: "new-sub-whiteboard",
-      name: "New sub-whiteboard",
+      id: "new-sub-board",
+      name: "New sub-board",
       checkCallback: (checking) => {
         const view = this.getActiveWhiteboardView();
         if (!view) {
@@ -410,7 +413,7 @@ export default class WhiteboardPlugin extends Plugin {
 
   private registerFileMenu(): void {
     this.registerEvent(
-      this.app.workspace.on("file-menu", (menu: Menu, file: TAbstractFile) => {
+      this.app.workspace.on("file-menu", (menu: Menu, file: TAbstractFile, source: string, leaf?: WorkspaceLeaf) => {
         if (file instanceof TFolder) {
           menu.addItem((item) => {
             item.setTitle("Create/open whiteboard").setIcon("layout-dashboard").onClick(() => {
@@ -430,8 +433,14 @@ export default class WhiteboardPlugin extends Plugin {
         }
 
         if (isWhiteboardFile(file)) {
+          const isWhiteboardPaneMenu =
+            leaf?.view.getViewType() === VIEW_TYPE_WHITEBOARD ||
+            (leaf?.view.getViewType() === "markdown" && this.leafViewFilePath(leaf) === file.path);
+          if (isWhiteboardPaneMenu || source === "more-options" || source === "tab-header") {
+            return;
+          }
           menu.addItem((item) => {
-            item.setTitle("Open as whiteboard").setIcon("layout-dashboard").onClick(() => {
+            item.setTitle("Open whiteboard view").setIcon("layout-dashboard").onClick(() => {
               void this.openWhiteboardFile(file);
             });
           });

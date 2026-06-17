@@ -93,7 +93,7 @@ var WhiteboardSettingTab = class extends import_obsidian.PluginSettingTab {
   display() {
     const { containerEl } = this;
     containerEl.empty();
-    new import_obsidian.Setting(containerEl).setName("Whiteboard files").setHeading();
+    new import_obsidian.Setting(containerEl).setName("Files").setHeading();
     new import_obsidian.Setting(containerEl).setName("Default filename mode").setDesc("Choose how new folder whiteboards are named.").addDropdown((dropdown) => {
       dropdown.addOption("folder-name", "Folder name").addOption("fixed", "Fixed name").setValue(this.host.settings.defaultWhiteboardFilenameMode).onChange(async (value) => {
         this.host.settings.defaultWhiteboardFilenameMode = value;
@@ -567,7 +567,7 @@ var EmbeddedNoteLeafManager = class {
     await Promise.all(Array.from(this.pendingWrites.keys()).map((path) => this.awaitPendingWrite(path)));
   }
   createDetachedRootSplit(ownerDocument) {
-    var _a;
+    var _a, _b;
     const Split = import_obsidian3.WorkspaceSplit;
     const rootSplit = new Split(this.app.workspace, "vertical");
     const workspace = this.app.workspace;
@@ -575,15 +575,10 @@ var EmbeddedNoteLeafManager = class {
     const root = appContainer && ownerDocument !== appContainer.ownerDocument ? (_a = workspace.floatingSplit) != null ? _a : workspace.rootSplit : workspace.rootSplit;
     rootSplit.getRoot = () => root;
     rootSplit.getContainer = () => {
-      var _a2, _b;
-      return (_b = (_a2 = root == null ? void 0 : root.getContainer) == null ? void 0 : _a2.call(root)) != null ? _b : this.app.workspace;
+      var _a2, _b2;
+      return (_b2 = (_a2 = root == null ? void 0 : root.getContainer) == null ? void 0 : _a2.call(root)) != null ? _b2 : this.app.workspace;
     };
-    if (rootSplit.containerEl) {
-      rootSplit.containerEl.style.width = "100%";
-      rootSplit.containerEl.style.height = "100%";
-      rootSplit.containerEl.style.borderRadius = "inherit";
-      rootSplit.containerEl.style.overflow = "hidden";
-    }
+    (_b = rootSplit.containerEl) == null ? void 0 : _b.addClass("whiteboard-embedded-note-split");
     return rootSplit;
   }
   prepareMountedLeaf(mounted) {
@@ -598,9 +593,6 @@ var EmbeddedNoteLeafManager = class {
     rootEl.addClass("is-editing");
     rootEl.toggleClass("is-source-mode", mounted.mode === "source");
     rootEl.toggleClass("is-live-preview-mode", mounted.mode === "live-preview");
-    for (const element of Array.from(rootEl.querySelectorAll(".view-header, .inline-title"))) {
-      element.style.display = "none";
-    }
   }
   async applyMarkdownEditState(mounted, mode) {
     var _a, _b;
@@ -1288,8 +1280,8 @@ var NoteSuggestModal = class extends import_obsidian6.FuzzySuggestModal {
     el.createDiv({ cls: "suggestion-title", text: file.basename });
     el.createDiv({ cls: "suggestion-note", text: file.path });
   }
-  async onChooseItem(file) {
-    await this.onSubmit(file);
+  onChooseItem(file) {
+    void this.onSubmit(file);
   }
 };
 
@@ -1362,8 +1354,8 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.registerEvent(this.app.workspace.on("editor-menu", (menu, _editor, info) => this.handleEmbeddedEditorMenu(menu, info)));
   }
   get selectedCardId() {
-    var _a;
-    return (_a = this.selectedCardIds.values().next().value) != null ? _a : null;
+    const selected = this.selectedCardIds.values().next();
+    return selected.done ? null : selected.value;
   }
   set selectedCardId(cardId) {
     const hadSelectedEdge = Boolean(this.selectedEdgeId || this.editingEdgeLabelId);
@@ -1387,8 +1379,8 @@ var WhiteboardView = class extends import_obsidian7.FileView {
   getIcon() {
     return "layout-dashboard";
   }
-  onPaneMenu(menu, source) {
-    super.onPaneMenu(menu, source);
+  onPaneMenu(menu, _source) {
+    super.onPaneMenu(menu, _source);
     menu.addItem((item) => {
       item.setTitle("Open source Markdown").setIcon("file-code-2").onClick(() => {
         void this.openSourceMarkdown();
@@ -2131,7 +2123,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
   async mountEmbeddedNoteCard(scope, content, host, card, file, note) {
     const initialMode = this.cardEditMode(card);
     this.mountingEmbeddedCardIds.add(card.id);
-    let mounted = false;
+    let mounted;
     try {
       mounted = await this.embeddedNoteLeaves.mount(card.id, file, host, this.contentEl.ownerDocument, scope, initialMode);
     } finally {
@@ -3265,7 +3257,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     }
     this.edgeSvgEl.appendChild(path);
     if (edge.id && !edge.mention) {
-      this.renderEdgeLabelControl(edge.id, edge.label, geometry.midpoint);
+      this.renderEdgeLabelControl(edge.id, edge.label, geometry.midpoint, edge.color);
       if (isSelected) {
         this.renderEdgeEndpointControl(edge.id, "from", start, fromSide, edge.fromArrow === true, edge.color);
         this.renderEdgeEndpointControl(edge.id, "to", end, toSide, edge.toArrow === true, edge.color);
@@ -3273,7 +3265,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       }
     }
   }
-  renderEdgeLabelControl(edgeId, label, point) {
+  renderEdgeLabelControl(edgeId, label, point, color) {
     var _a;
     if (!this.edgeOverlayEl) {
       return;
@@ -3293,6 +3285,10 @@ var WhiteboardView = class extends import_obsidian7.FileView {
           "aria-label": "Edge label"
         }
       });
+      if (color) {
+        input.style.setProperty("--whiteboard-edge-label-color", color);
+      }
+      input.style.setProperty("--whiteboard-edge-label-edit-width", `${this.edgeLabelEditWidth(visibleLabel)}px`);
       this.positionEdgeOverlay(input, point);
       let committed = false;
       const commit = async () => {
@@ -3341,6 +3337,9 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     button.toggleClass("is-empty", !visibleLabel);
     button.toggleClass("is-selected", isSelected);
     button.setText(visibleLabel);
+    if (color) {
+      button.style.setProperty("--whiteboard-edge-label-color", color);
+    }
     this.positionEdgeOverlay(button, point);
     button.addEventListener("pointerdown", (event) => {
       event.preventDefault();
@@ -3365,6 +3364,9 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       event.stopPropagation();
       this.showEdgeMenu(event, edgeId);
     });
+  }
+  edgeLabelEditWidth(label) {
+    return Math.min(220, Math.max(44, label.length * 8 + 22));
   }
   renderEdgeEndpointControl(edgeId, endpoint, point, side, hasArrow, color) {
     if (!this.edgeOverlayEl) {
@@ -5049,7 +5051,9 @@ var WhiteboardView = class extends import_obsidian7.FileView {
   }
 };
 function isEditableTarget(target) {
-  return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target.isContentEditable || Boolean(target.closest(".cm-editor, .markdown-source-view"));
+  const win = target.ownerDocument.defaultView;
+  const isTextInput = win ? target.instanceOf(win.HTMLInputElement) || target.instanceOf(win.HTMLTextAreaElement) : false;
+  return isTextInput || target.isContentEditable || Boolean(target.closest(".cm-editor, .markdown-source-view"));
 }
 function createSvgElement(owner, tag) {
   return owner.ownerDocument.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -5132,17 +5136,16 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
     this.register(
       around(import_obsidian8.MarkdownView.prototype, {
         onPaneMenu(next) {
-          return function(menu, source) {
-            next.apply(this, [menu, source]);
+          return function(menu, _source) {
             const file = this.file;
-            if (!(file instanceof import_obsidian8.TFile) || !isWhiteboardPath(file.path)) {
-              return;
-            }
-            menu.addItem((item) => {
-              item.setTitle("Open as whiteboard").setIcon("layout-dashboard").onClick(() => {
-                void plugin.openWhiteboardFile(file);
+            if (file instanceof import_obsidian8.TFile && isWhiteboardPath(file.path)) {
+              menu.addItem((item) => {
+                item.setTitle("Open whiteboard view").setIcon("layout-dashboard").setSection("open").onClick(() => {
+                  void plugin.openWhiteboardFile(file);
+                });
               });
-            });
+            }
+            next.apply(this, [menu, _source]);
           };
         }
       })
@@ -5231,15 +5234,15 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
   }
   registerCommands() {
     this.addCommand({
-      id: "create-whiteboard-current-folder",
-      name: "Create new whiteboard in current folder",
+      id: "create-board-current-folder",
+      name: "Create board in current folder",
       callback: () => {
         void this.createOrOpenWhiteboardForFolder(this.activeFolderPath());
       }
     });
     this.addCommand({
-      id: "open-current-whiteboard",
-      name: "Open current whiteboard",
+      id: "open-current-board",
+      name: "Open current board",
       callback: () => {
         void this.openCurrentWhiteboard();
       }
@@ -5273,8 +5276,8 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
       }
     });
     this.addCommand({
-      id: "new-sub-whiteboard",
-      name: "New sub-whiteboard",
+      id: "new-sub-board",
+      name: "New sub-board",
       checkCallback: (checking) => {
         const view = this.getActiveWhiteboardView();
         if (!view) {
@@ -5416,7 +5419,7 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
   }
   registerFileMenu() {
     this.registerEvent(
-      this.app.workspace.on("file-menu", (menu, file) => {
+      this.app.workspace.on("file-menu", (menu, file, source, leaf) => {
         if (file instanceof import_obsidian8.TFolder) {
           menu.addItem((item) => {
             item.setTitle("Create/open whiteboard").setIcon("layout-dashboard").onClick(() => {
@@ -5434,8 +5437,12 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
           return;
         }
         if (isWhiteboardFile(file)) {
+          const isWhiteboardPaneMenu = (leaf == null ? void 0 : leaf.view.getViewType()) === VIEW_TYPE_WHITEBOARD || (leaf == null ? void 0 : leaf.view.getViewType()) === "markdown" && this.leafViewFilePath(leaf) === file.path;
+          if (isWhiteboardPaneMenu || source === "more-options" || source === "tab-header") {
+            return;
+          }
           menu.addItem((item) => {
-            item.setTitle("Open as whiteboard").setIcon("layout-dashboard").onClick(() => {
+            item.setTitle("Open whiteboard view").setIcon("layout-dashboard").onClick(() => {
               void this.openWhiteboardFile(file);
             });
           });

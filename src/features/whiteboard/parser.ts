@@ -16,7 +16,6 @@ import {
   makeCardId,
   makeEdgeId,
   parentPath,
-  pathToWikiTarget,
   resolveWikiTarget,
   whiteboardTitleFromPath,
   wikiLinkForPath
@@ -190,7 +189,7 @@ function parseLayout(body: string): LayoutPayload {
 
   try {
     const parsed = JSON.parse(match[1]) as unknown;
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as LayoutPayload) : {};
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
   } catch {
     return {};
   }

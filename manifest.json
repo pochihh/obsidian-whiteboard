@@ -2,9 +2,8 @@
   "id": "whiteboard",
   "name": "Whiteboard",
   "version": "0.1.0",
-  "minAppVersion": "1.5.0",
+  "minAppVersion": "1.13.0",
   "description": "Folder-scoped visual Markdown note boards with editable cards, graph-visible links, and visible layout state.",
   "author": "Toby",
   "isDesktopOnly": false
 }
-

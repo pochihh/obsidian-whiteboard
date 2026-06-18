@@ -29,8 +29,13 @@ body.whiteboard-active-view .status-bar {
   --whiteboard-card-padding-right: 28px;
   --whiteboard-card-padding-bottom: 24px;
   --whiteboard-card-padding-left: 36px;
-  --whiteboard-grid-line: rgba(128, 128, 128, 0.18);
-  --whiteboard-grid-major: rgba(128, 128, 128, 0.24);
+  --whiteboard-grid-color: #808080;
+  --whiteboard-grid-minor-color: color-mix(in srgb, var(--whiteboard-grid-color) 34%, transparent);
+  --whiteboard-grid-major-color: color-mix(in srgb, var(--whiteboard-grid-color) 58%, transparent);
+  --whiteboard-grid-line-width: 1px;
+  --whiteboard-grid-major-line-width: 1.5px;
+  --whiteboard-grid-dot-size: 1px;
+  --whiteboard-grid-major-dot-size: 1.5px;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -44,7 +49,7 @@ body.whiteboard-active-view .status-bar {
   position: absolute;
   right: 14px;
   bottom: 14px;
-  z-index: 130;
+  z-index: 2147483200;
   display: flex;
   align-items: center;
   gap: 3px;
@@ -103,6 +108,139 @@ body.whiteboard-active-view .status-bar {
   white-space: nowrap;
 }
 
+.whiteboard-canvas-settings-panel {
+  position: absolute;
+  right: 14px;
+  bottom: 58px;
+  z-index: 2147483201;
+  width: 320px;
+  padding: 12px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  background: var(--background-secondary);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+  color: var(--text-normal);
+  pointer-events: auto;
+}
+
+.whiteboard-canvas-settings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 2px 8px;
+}
+
+.whiteboard-canvas-settings-title {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold);
+}
+
+.whiteboard-canvas-settings-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  box-shadow: none;
+}
+
+.whiteboard-canvas-settings-reset:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.whiteboard-canvas-settings-section {
+  margin: 8px 2px 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--background-modifier-border);
+  color: var(--text-faint);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold);
+  text-transform: uppercase;
+}
+
+.whiteboard-canvas-settings-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  min-height: 34px;
+  padding: 4px 2px;
+}
+
+.whiteboard-canvas-settings-label {
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  white-space: nowrap;
+}
+
+.whiteboard-canvas-settings-toggle {
+  margin: 0;
+}
+
+.whiteboard-canvas-settings-select {
+  width: 104px;
+  height: 28px;
+  font-size: var(--font-ui-smaller);
+}
+
+.whiteboard-canvas-settings-number-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.whiteboard-canvas-settings-number {
+  width: 72px;
+  height: 28px;
+  text-align: right;
+  font-size: var(--font-ui-smaller);
+  font-variant-numeric: tabular-nums;
+}
+
+.whiteboard-canvas-settings-unit {
+  width: 42px;
+  color: var(--text-faint);
+  font-size: var(--font-ui-smaller);
+  white-space: nowrap;
+}
+
+.whiteboard-canvas-settings-color-row {
+  align-items: center;
+}
+
+.whiteboard-canvas-settings-color-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.whiteboard-canvas-settings-color {
+  width: 26px;
+  min-width: 26px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.whiteboard-canvas-settings-text {
+  width: 132px;
+  height: 26px;
+  font-size: var(--font-ui-smaller);
+}
+
 .whiteboard-viewport {
   position: relative;
   flex: 1 1 auto;
@@ -111,12 +249,12 @@ body.whiteboard-active-view .status-bar {
   cursor: default;
   overscroll-behavior: none;
   touch-action: none;
-  background-color: var(--background-primary);
+  background-color: var(--whiteboard-canvas-color, var(--background-primary));
   background-image:
-    linear-gradient(var(--whiteboard-grid-line) 1px, transparent 1px),
-    linear-gradient(90deg, var(--whiteboard-grid-line) 1px, transparent 1px),
-    linear-gradient(var(--whiteboard-grid-major) 1px, transparent 1px),
-    linear-gradient(90deg, var(--whiteboard-grid-major) 1px, transparent 1px);
+    linear-gradient(var(--whiteboard-grid-minor-color) var(--whiteboard-grid-line-width), transparent var(--whiteboard-grid-line-width)),
+    linear-gradient(90deg, var(--whiteboard-grid-minor-color) var(--whiteboard-grid-line-width), transparent var(--whiteboard-grid-line-width)),
+    linear-gradient(var(--whiteboard-grid-major-color) var(--whiteboard-grid-major-line-width), transparent var(--whiteboard-grid-major-line-width)),
+    linear-gradient(90deg, var(--whiteboard-grid-major-color) var(--whiteboard-grid-major-line-width), transparent var(--whiteboard-grid-major-line-width));
   background-position:
     var(--whiteboard-grid-x, 0) var(--whiteboard-grid-y, 0),
     var(--whiteboard-grid-x, 0) var(--whiteboard-grid-y, 0),
@@ -125,11 +263,23 @@ body.whiteboard-active-view .status-bar {
   background-size:
     var(--whiteboard-grid-size, 24px) var(--whiteboard-grid-size, 24px),
     var(--whiteboard-grid-size, 24px) var(--whiteboard-grid-size, 24px),
-    calc(var(--whiteboard-grid-size, 24px) * 5) calc(var(--whiteboard-grid-size, 24px) * 5),
-    calc(var(--whiteboard-grid-size, 24px) * 5) calc(var(--whiteboard-grid-size, 24px) * 5);
+    var(--whiteboard-grid-major-size, 120px) var(--whiteboard-grid-major-size, 120px),
+    var(--whiteboard-grid-major-size, 120px) var(--whiteboard-grid-major-size, 120px);
 }
 
-.whiteboard-grid-hidden {
+.whiteboard-viewport.whiteboard-grid-style-dots {
+  background-image:
+    radial-gradient(circle at 0 0, var(--whiteboard-grid-minor-color) var(--whiteboard-grid-dot-size), transparent calc(var(--whiteboard-grid-dot-size) + 0.5px)),
+    radial-gradient(circle at 0 0, var(--whiteboard-grid-major-color) var(--whiteboard-grid-major-dot-size), transparent calc(var(--whiteboard-grid-major-dot-size) + 0.5px));
+  background-position:
+    var(--whiteboard-grid-x, 0) var(--whiteboard-grid-y, 0),
+    var(--whiteboard-grid-x, 0) var(--whiteboard-grid-y, 0);
+  background-size:
+    var(--whiteboard-grid-size, 24px) var(--whiteboard-grid-size, 24px),
+    var(--whiteboard-grid-major-size, 120px) var(--whiteboard-grid-major-size, 120px);
+}
+
+.whiteboard-viewport.whiteboard-grid-hidden {
   background-image: none;
 }
 
@@ -144,9 +294,11 @@ body.whiteboard-active-view .status-bar {
 .whiteboard-stage {
   position: absolute;
   inset: 0;
+  z-index: 20;
   transform: translate3d(var(--whiteboard-pan-x, 0), var(--whiteboard-pan-y, 0), 0) scale(var(--whiteboard-zoom, 1));
   transform-origin: 0 0;
   will-change: transform;
+  pointer-events: none;
 }
 
 .whiteboard-edge-toolbox-layer {
@@ -164,7 +316,14 @@ body.whiteboard-active-view .status-bar {
   overflow: visible;
 }
 
+.whiteboard-card-layer {
+  pointer-events: none;
+}
+
 .whiteboard-edge-layer {
+  z-index: 10;
+  width: 100%;
+  height: 100%;
   pointer-events: none;
 }
 
@@ -238,59 +397,64 @@ body.whiteboard-active-view .status-bar {
 
 .whiteboard-edge-label-control,
 .whiteboard-edge-label-input {
-  --whiteboard-edge-label-border: color-mix(in srgb, var(--whiteboard-edge-label-color, var(--interactive-accent)) 50%, transparent);
-  min-width: 18px;
-  max-width: 220px;
-  min-height: 18px;
-  padding: 2px 6px;
-  border: 1px solid var(--whiteboard-edge-label-border);
-  border-radius: 999px;
-  background: var(--background-primary);
-  color: var(--text-muted);
-  font-size: var(--font-ui-smaller);
-  line-height: 1.2;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
-  white-space: nowrap;
+  appearance: none;
+  -webkit-appearance: none;
+  width: auto;
+  min-width: 0;
+  height: auto;
+  min-height: 0;
+  max-width: var(--whiteboard-edge-label-max-width, 220px);
+  margin: 0;
+  padding: var(--whiteboard-edge-label-padding-y, 2px) var(--whiteboard-edge-label-padding-x, 6px);
+  border: 0 !important;
+  outline: 0 !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  color: var(--text-normal);
+  box-sizing: border-box;
+  font-family: var(--font-interface);
+  font-size: var(--whiteboard-edge-label-font-size, var(--font-ui-smaller));
+  font-weight: 400;
+  line-height: var(--whiteboard-edge-label-line-height, 1.1);
+  box-shadow: none !important;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .whiteboard-edge-label-control:hover,
 .whiteboard-edge-label-control.is-selected,
 .whiteboard-edge-label-input:focus {
-  border-color: color-mix(in srgb, var(--whiteboard-edge-label-color, var(--interactive-accent)) 85%, transparent);
   color: var(--text-normal);
+  text-shadow: none;
 }
 
 .whiteboard-edge-label-control.is-empty {
-  width: 16px;
-  min-width: 16px;
-  height: 16px;
-  min-height: 16px;
+  width: var(--whiteboard-edge-label-empty-size, 16px);
+  min-width: var(--whiteboard-edge-label-empty-size, 16px);
+  height: var(--whiteboard-edge-label-empty-size, 16px);
+  min-height: var(--whiteboard-edge-label-empty-size, 16px);
   padding: 0;
 }
 
 .whiteboard-edge-label-control.is-empty::before {
   content: "";
   display: block;
-  width: 4px;
-  height: 4px;
-  margin: 5px;
+  width: var(--whiteboard-edge-label-empty-dot-size, 4px);
+  height: var(--whiteboard-edge-label-empty-dot-size, 4px);
+  margin: var(--whiteboard-edge-label-empty-dot-margin, 5px);
   border-radius: 50%;
   background: var(--whiteboard-edge-label-color, var(--interactive-accent));
   opacity: 0.8;
 }
 
 .whiteboard-edge-label-input {
-  appearance: none;
-  -webkit-appearance: none;
-  width: min(220px, max(72px, var(--whiteboard-edge-label-edit-width, 120px)));
-  height: auto;
-  margin: 0;
-  outline: none;
-  background: var(--background-primary) !important;
-  color: var(--text-normal);
-  font: inherit;
-  text-align: center;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--whiteboard-edge-label-color, var(--interactive-accent)) 14%, transparent), 0 2px 8px rgba(0, 0, 0, 0.12);
+  width: min(var(--whiteboard-edge-label-max-width, 220px), max(var(--whiteboard-edge-label-edit-min-width, 72px), var(--whiteboard-edge-label-edit-width, 120px)));
+  white-space: nowrap;
+  overflow-wrap: normal;
+  border-bottom: 0 !important;
+  color: var(--whiteboard-edge-label-color, var(--text-normal));
+  caret-color: var(--whiteboard-edge-label-color, var(--text-normal));
 }
 
 .whiteboard-edge-toolbox {
@@ -437,6 +601,7 @@ body.whiteboard-active-view .status-bar {
 .whiteboard-card {
   position: absolute;
   z-index: var(--whiteboard-card-z, 1);
+  pointer-events: auto;
   width: var(--whiteboard-card-width, 360px);
   height: var(--whiteboard-card-height, 240px);
   transform: translate3d(var(--whiteboard-card-x, 0), var(--whiteboard-card-y, 0), 0);

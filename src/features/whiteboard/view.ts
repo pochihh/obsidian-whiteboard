@@ -14,7 +14,8 @@ import {
   type WorkspaceLeaf
 } from "obsidian";
 import type WhiteboardPlugin from "../../main";
-import type { CardColor, NoteDocument, WhiteboardCard, WhiteboardEdge, WhiteboardModel } from "../../types";
+import { DEFAULT_SETTINGS } from "../../settings";
+import type { BoardSettings, CardColor, GridStyle, NoteDocument, WhiteboardCard, WhiteboardEdge, WhiteboardModel } from "../../types";
 import { VIEW_TYPE_WHITEBOARD } from "../../types";
 import { boardBounds, cardSize, findOpenPosition, snapPoint, snapSize, type Point, type Size } from "./layout";
 import { parseNoteDocument, serializeNoteDocument } from "./markdown";
@@ -138,6 +139,14 @@ interface RenderedEdge {
 type DroppedFile = File & { path?: string };
 
 const EDGE_ENDPOINT_EFFECTIVE_RADIUS = 40;
+const EDGE_LABEL_FONT_SIZE = 12;
+const EDGE_LABEL_LINE_HEIGHT = 1.1;
+const EDGE_LABEL_MAX_WIDTH = 160;
+const EDGE_LABEL_MIN_WIDTH = 18;
+const EDGE_LABEL_MIN_HEIGHT = 18;
+const EDGE_LABEL_PADDING_X = 8;
+const EDGE_LABEL_PADDING_Y = 3;
+const DEFAULT_GRID_COLOR = "#808080";
 const EDGE_COLOR_OPTIONS: Array<{ label: string; value: string | null; swatch: string | null }> = [
   { label: "Theme color", value: null, swatch: null },
   { label: "Red", value: "#e03131", swatch: "#e03131" },
@@ -195,6 +204,8 @@ export class WhiteboardView extends FileView {
   private wheelFrame: number | null = null;
   private activeMenu: Menu | null = null;
   private activeMenuCleanup: (() => void) | null = null;
+  private canvasSettingsPanelEl: HTMLElement | null = null;
+  private canvasSettingsButtonEl: HTMLElement | null = null;
   private spaceDown = false;
   private suppressNextContextMenu = false;
 
@@ -262,6 +273,7 @@ export class WhiteboardView extends FileView {
     await this.flushAllSaves();
     this.clearBoardDiskSyncTimer();
     this.closeActiveMenu();
+    this.closeCanvasSettingsPanel();
     this.unloadRenderScope();
     this.embeddedNoteLeaves.destroy();
     this.containerEl.removeClass("whiteboard-view-container");
@@ -680,7 +692,7 @@ export class WhiteboardView extends FileView {
     }
     this.model.settings.gridShow = !this.model.settings.gridShow;
     await this.saveBoardNow();
-    this.viewportEl?.toggleClass("whiteboard-grid-hidden", !this.model.settings.gridShow);
+    this.applyViewport();
     this.updateToolbarControls();
   }
 
@@ -731,6 +743,8 @@ export class WhiteboardView extends FileView {
     this.captureActiveEditorDraft();
     this.unloadRenderScope();
     this.contentEl.empty();
+    this.canvasSettingsPanelEl = null;
+    this.canvasSettingsButtonEl = null;
 
     if (!this.file || !this.model) {
       this.contentEl.createDiv({ cls: "whiteboard-empty", text: "Open a .whiteboard.md file." });
@@ -745,14 +759,14 @@ export class WhiteboardView extends FileView {
     this.rootEl.tabIndex = 0;
 
     this.viewportEl = this.rootEl.createDiv({ cls: "whiteboard-viewport" });
-    this.viewportEl.toggleClass("whiteboard-grid-hidden", !this.model.settings.gridShow);
-    this.stageEl = this.viewportEl.createDiv({ cls: "whiteboard-stage" });
     this.edgeSvgEl = createSvgElement(this.contentEl, "svg");
     this.edgeSvgEl.addClass("whiteboard-edge-layer");
-    this.stageEl.appendChild(this.edgeSvgEl);
-    this.edgeOverlayEl = this.stageEl.createDiv({ cls: "whiteboard-edge-overlay-layer" });
+    this.edgeSvgEl.setAttr("preserveAspectRatio", "none");
+    this.viewportEl.appendChild(this.edgeSvgEl);
+    this.stageEl = this.viewportEl.createDiv({ cls: "whiteboard-stage" });
     this.cardLayerEl = this.stageEl.createDiv({ cls: "whiteboard-card-layer" });
     this.selectionBoxEl = this.stageEl.createDiv({ cls: "whiteboard-selection-box" });
+    this.edgeOverlayEl = this.viewportEl.createDiv({ cls: "whiteboard-edge-overlay-layer" });
     this.edgeToolboxLayerEl = this.viewportEl.createDiv({ cls: "whiteboard-edge-toolbox-layer" });
     this.renderFloatingToolbar(scope, this.viewportEl);
 
@@ -774,10 +788,6 @@ export class WhiteboardView extends FileView {
     const status = toolbar.createDiv({ cls: "whiteboard-floating-toolbar-status" });
     status.setText(`${this.model.cards.length} cards`);
     this.addToolbarButton(scope, toolbar, "maximize", "Zoom to fit", () => this.zoomToFit());
-    this.addToolbarButton(scope, toolbar, "layout-grid", "Toggle grid", () => this.toggleGrid(), {
-      action: "grid",
-      active: this.model.settings.gridShow
-    });
     this.addToolbarButton(scope, toolbar, "magnet", "Toggle snap", () => this.toggleSnap(), {
       action: "snap",
       active: this.model.settings.gridSnap
@@ -785,6 +795,9 @@ export class WhiteboardView extends FileView {
     this.addToolbarButton(scope, toolbar, "message-square-more", "Toggle mention edges", () => this.toggleMentionEdges(), {
       action: "mention-edges",
       active: this.model.settings.mentionEdges
+    });
+    this.canvasSettingsButtonEl = this.addToolbarButton(scope, toolbar, "settings", "Canvas settings", () => this.toggleCanvasSettingsPanel(scope, root), {
+      action: "canvas-settings"
     });
   }
 
@@ -795,7 +808,7 @@ export class WhiteboardView extends FileView {
     label: string,
     callback: () => void | Promise<void>,
     options?: { action?: string; active?: boolean }
-  ): void {
+  ): HTMLButtonElement {
     const button = parent.createEl("button", {
       cls: "clickable-icon whiteboard-toolbar-button",
       attr: {
@@ -811,6 +824,263 @@ export class WhiteboardView extends FileView {
     scope.registerDomEvent(button, "click", () => {
       void callback();
     });
+    return button;
+  }
+
+  private toggleCanvasSettingsPanel(scope: Component, root: HTMLElement): void {
+    if (this.canvasSettingsPanelEl) {
+      this.closeCanvasSettingsPanel();
+      return;
+    }
+    if (!this.model) {
+      return;
+    }
+    this.closeActiveMenu();
+    const panel = root.createDiv({ cls: "whiteboard-canvas-settings-panel" });
+    this.canvasSettingsPanelEl = panel;
+    this.canvasSettingsButtonEl?.addClass("is-active");
+    scope.registerDomEvent(panel, "pointerdown", (event) => event.stopPropagation());
+    scope.registerDomEvent(panel, "contextmenu", (event) => event.stopPropagation());
+    this.renderCanvasSettingsPanel(scope, panel);
+  }
+
+  private closeCanvasSettingsPanel(): void {
+    this.canvasSettingsPanelEl?.remove();
+    this.canvasSettingsPanelEl = null;
+    this.canvasSettingsButtonEl?.removeClass("is-active");
+  }
+
+  private renderCanvasSettingsPanel(scope: Component, panel: HTMLElement): void {
+    if (!this.model) {
+      return;
+    }
+    panel.empty();
+    const header = panel.createDiv({ cls: "whiteboard-canvas-settings-header" });
+    header.createDiv({ cls: "whiteboard-canvas-settings-title", text: "Canvas settings" });
+    const resetButton = header.createEl("button", {
+      cls: "whiteboard-canvas-settings-reset",
+      attr: {
+        type: "button",
+        "aria-label": "Reset canvas settings"
+      }
+    });
+    setIcon(resetButton, "rotate-ccw");
+    resetButton.createSpan({ text: "Reset" });
+    scope.registerDomEvent(resetButton, "click", () => {
+      this.resetCanvasSettings();
+      this.renderCanvasSettingsPanel(scope, panel);
+    });
+
+    panel.createDiv({ cls: "whiteboard-canvas-settings-section", text: "Grid" });
+    this.addCanvasToggleControl(scope, panel, "Show grid", this.model.settings.gridShow, (value) => {
+      this.updateCanvasSettings((settings) => {
+        settings.gridShow = value;
+      });
+    });
+    this.addCanvasSelectControl<GridStyle>(
+      scope,
+      panel,
+      "Grid style",
+      this.model.settings.gridStyle,
+      [
+        { label: "Lines", value: "lines" },
+        { label: "Dots", value: "dots" }
+      ],
+      (value) => {
+        this.updateCanvasSettings((settings) => {
+          settings.gridStyle = value;
+        });
+      }
+    );
+    this.addCanvasNumberControl(scope, panel, "Grid spacing", this.model.settings.gridSize, { min: 4, max: 256, step: 1, unit: "px", integer: true }, (value) => {
+      this.updateCanvasSettings((settings) => {
+        settings.gridSize = Math.round(value);
+      });
+    });
+    this.addCanvasNumberControl(scope, panel, "Major grid interval", this.model.settings.gridMajorEvery, { min: 2, max: 20, step: 1, unit: "cells", integer: true }, (value) => {
+      this.updateCanvasSettings((settings) => {
+        settings.gridMajorEvery = Math.round(value);
+      });
+    });
+    this.addCanvasNumberControl(scope, panel, "Minor line width", this.model.settings.gridMinorLineWidth, { min: 0.5, max: 4, step: 0.5, unit: "px" }, (value) => {
+      this.updateCanvasSettings((settings) => {
+        settings.gridMinorLineWidth = value;
+      });
+    });
+    this.addCanvasNumberControl(scope, panel, "Major line width", this.model.settings.gridMajorLineWidth, { min: 0.5, max: 6, step: 0.5, unit: "px" }, (value) => {
+      this.updateCanvasSettings((settings) => {
+        settings.gridMajorLineWidth = value;
+      });
+    });
+    this.addCanvasNumberControl(
+      scope,
+      panel,
+      "Hide minor grid below",
+      this.model.settings.gridMinorMinZoom,
+      { min: 0, max: 2, step: 0.05, unit: "zoom" },
+      (value) => {
+        this.updateCanvasSettings((settings) => {
+          settings.gridMinorMinZoom = value;
+        });
+      }
+    );
+
+    panel.createDiv({ cls: "whiteboard-canvas-settings-section", text: "Colors" });
+    this.addCanvasColorControl(scope, panel, "Canvas color", this.model.settings.canvasColor, "#ffffff", "Theme default", (value) => {
+      this.updateCanvasSettings((settings) => {
+        settings.canvasColor = value;
+      });
+    });
+    this.addCanvasColorControl(scope, panel, "Grid color", this.model.settings.gridColor, DEFAULT_GRID_COLOR, "#808080", (value) => {
+      this.updateCanvasSettings((settings) => {
+        settings.gridColor = value || DEFAULT_GRID_COLOR;
+      });
+    });
+  }
+
+  private resetCanvasSettings(): void {
+    this.updateCanvasSettings((settings) => {
+      settings.gridShow = DEFAULT_SETTINGS.showGrid;
+      settings.gridSize = DEFAULT_SETTINGS.gridSize;
+      settings.gridMajorEvery = DEFAULT_SETTINGS.gridMajorEvery;
+      settings.gridMinorLineWidth = DEFAULT_SETTINGS.gridMinorLineWidth;
+      settings.gridMajorLineWidth = DEFAULT_SETTINGS.gridMajorLineWidth;
+      settings.gridStyle = DEFAULT_SETTINGS.gridStyle;
+      settings.gridMinorMinZoom = DEFAULT_SETTINGS.gridMinorMinZoom;
+      settings.canvasColor = DEFAULT_SETTINGS.canvasColor;
+      settings.gridColor = DEFAULT_SETTINGS.gridColor;
+    });
+  }
+
+  private addCanvasToggleControl(scope: Component, parent: HTMLElement, label: string, value: boolean, onChange: (value: boolean) => void): void {
+    const row = parent.createDiv({ cls: "whiteboard-canvas-settings-row" });
+    row.createDiv({ cls: "whiteboard-canvas-settings-label", text: label });
+    const input = row.createEl("input", {
+      cls: "whiteboard-canvas-settings-toggle",
+      attr: {
+        type: "checkbox",
+        "aria-label": label
+      }
+    });
+    input.checked = value;
+    scope.registerDomEvent(input, "change", () => {
+      onChange(input.checked);
+    });
+  }
+
+  private addCanvasSelectControl<T extends string>(
+    scope: Component,
+    parent: HTMLElement,
+    label: string,
+    value: T,
+    options: Array<{ label: string; value: T }>,
+    onChange: (value: T) => void
+  ): void {
+    const row = parent.createDiv({ cls: "whiteboard-canvas-settings-row" });
+    row.createDiv({ cls: "whiteboard-canvas-settings-label", text: label });
+    const select = row.createEl("select", {
+      cls: "whiteboard-canvas-settings-select",
+      attr: {
+        "aria-label": label
+      }
+    });
+    for (const option of options) {
+      const optionEl = select.createEl("option", { text: option.label });
+      optionEl.value = option.value;
+    }
+    select.value = value;
+    scope.registerDomEvent(select, "change", () => {
+      onChange(select.value as T);
+    });
+  }
+
+  private addCanvasNumberControl(
+    scope: Component,
+    parent: HTMLElement,
+    label: string,
+    value: number,
+    options: { min: number; max: number; step: number; unit: string; integer?: boolean },
+    onChange: (value: number) => void
+  ): void {
+    const row = parent.createDiv({ cls: "whiteboard-canvas-settings-row" });
+    row.createDiv({ cls: "whiteboard-canvas-settings-label", text: label });
+    const controls = row.createDiv({ cls: "whiteboard-canvas-settings-number-controls" });
+    const input = row.createEl("input", {
+      cls: "whiteboard-canvas-settings-number",
+      attr: {
+        type: "number",
+        min: String(options.min),
+        max: String(options.max),
+        step: String(options.step),
+        value: formatCanvasNumber(value),
+        "aria-label": label
+      }
+    });
+    controls.appendChild(input);
+    controls.createSpan({ cls: "whiteboard-canvas-settings-unit", text: options.unit });
+    scope.registerDomEvent(input, "input", () => {
+      const parsed = Number.parseFloat(input.value);
+      if (!Number.isFinite(parsed)) {
+        return;
+      }
+      const nextValue = options.integer ? Math.round(clampCanvasNumber(parsed, options.min, options.max)) : clampCanvasNumber(parsed, options.min, options.max);
+      onChange(nextValue);
+    });
+    scope.registerDomEvent(input, "change", () => {
+      const parsed = Number.parseFloat(input.value);
+      const nextValue = options.integer ? Math.round(clampCanvasNumber(parsed, options.min, options.max)) : clampCanvasNumber(parsed, options.min, options.max);
+      input.value = formatCanvasNumber(nextValue);
+      onChange(nextValue);
+    });
+  }
+
+  private addCanvasColorControl(
+    scope: Component,
+    parent: HTMLElement,
+    label: string,
+    value: string,
+    fallbackColor: string,
+    placeholder: string,
+    onChange: (value: string) => void
+  ): void {
+    const row = parent.createDiv({ cls: "whiteboard-canvas-settings-row whiteboard-canvas-settings-color-row" });
+    row.createDiv({ cls: "whiteboard-canvas-settings-label", text: label });
+    const controls = row.createDiv({ cls: "whiteboard-canvas-settings-color-controls" });
+    const colorInput = controls.createEl("input", {
+      cls: "whiteboard-canvas-settings-color",
+      attr: {
+        type: "color",
+        value: colorInputValue(value, fallbackColor),
+        "aria-label": `${label} picker`
+      }
+    });
+    const textInput = controls.createEl("input", {
+      cls: "whiteboard-canvas-settings-text",
+      attr: {
+        type: "text",
+        placeholder,
+        value,
+        "aria-label": label
+      }
+    });
+    scope.registerDomEvent(colorInput, "input", () => {
+      textInput.value = colorInput.value;
+      onChange(colorInput.value);
+    });
+    scope.registerDomEvent(textInput, "input", () => {
+      colorInput.value = colorInputValue(textInput.value, fallbackColor);
+      onChange(textInput.value.trim());
+    });
+  }
+
+  private updateCanvasSettings(mutator: (settings: BoardSettings) => void): void {
+    if (!this.model) {
+      return;
+    }
+    mutator(this.model.settings);
+    this.applyViewport();
+    this.updateToolbarControls();
+    this.scheduleBoardSave();
   }
 
   private renderCards(scope: Component): void {
@@ -1243,11 +1513,29 @@ export class WhiteboardView extends FileView {
     scope.registerDomEvent(this.viewportEl, "dragover", (event) => this.handleDragOver(event));
     scope.registerDomEvent(this.viewportEl, "dragleave", (event) => this.handleDragLeave(event));
     scope.registerDomEvent(this.viewportEl, "drop", (event) => this.handleDrop(event));
-    scope.registerDomEvent(this.rootEl.ownerDocument, "contextmenu", () => this.closeActiveMenu(), { capture: true });
+    scope.registerDomEvent(this.rootEl.ownerDocument, "contextmenu", (event) => this.handleDocumentContextMenu(event), { capture: true });
+    scope.registerDomEvent(this.rootEl.ownerDocument, "pointerdown", (event) => this.handleDocumentPointerDown(event), { capture: true });
     scope.registerDomEvent(this.rootEl.ownerDocument, "pointermove", (event) => this.handlePointerMove(event));
     scope.registerDomEvent(this.rootEl.ownerDocument, "pointerup", (event) => this.handlePointerUp(event));
     scope.registerDomEvent(this.rootEl.ownerDocument, "keydown", (event) => this.handleKeyDown(event));
     scope.registerDomEvent(this.rootEl.ownerDocument, "keyup", (event) => this.handleKeyUp(event));
+  }
+
+  private handleDocumentPointerDown(event: PointerEvent): void {
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    if (target?.closest(".whiteboard-canvas-settings-panel") || target?.closest('[data-whiteboard-action="canvas-settings"]')) {
+      return;
+    }
+    this.closeCanvasSettingsPanel();
+  }
+
+  private handleDocumentContextMenu(event: MouseEvent): void {
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    this.closeActiveMenu();
+    if (target?.closest(".whiteboard-canvas-settings-panel") || target?.closest('[data-whiteboard-action="canvas-settings"]')) {
+      return;
+    }
+    this.closeCanvasSettingsPanel();
   }
 
   private handleDragEnter(event: DragEvent): void {
@@ -2176,6 +2464,7 @@ export class WhiteboardView extends FileView {
 
   private showManagedMenu(menu: Menu, event: MouseEvent, cleanup?: () => void): void {
     this.closeActiveMenu();
+    this.closeCanvasSettingsPanel();
     this.activeMenu = menu;
     this.activeMenuCleanup = cleanup ?? null;
     menu.onHide(() => {
@@ -2211,6 +2500,7 @@ export class WhiteboardView extends FileView {
       return;
     }
     this.closeActiveMenu();
+    this.closeCanvasSettingsPanel();
   }
 
   private renderEdges(): void {
@@ -2238,7 +2528,7 @@ export class WhiteboardView extends FileView {
     this.edgeSvgEl.appendChild(defs);
 
     for (const edge of this.renderedEdges()) {
-      this.drawEdge(edge);
+      this.drawEdge(edge, defs);
     }
   }
 
@@ -2309,7 +2599,7 @@ export class WhiteboardView extends FileView {
     return edges;
   }
 
-  private drawEdge(edge: RenderedEdge): void {
+  private drawEdge(edge: RenderedEdge, defs: SVGDefsElement): void {
     if (!this.model || !this.edgeSvgEl) {
       return;
     }
@@ -2328,6 +2618,10 @@ export class WhiteboardView extends FileView {
     const isSelected = !edge.mention && edge.id === this.selectedEdgeId;
     const geometry = this.connectionGeometry(start, end, fromSide, toSide);
     const pathData = geometry.path;
+    const maskId =
+      edge.id && !edge.mention && (edge.label?.trim() || edge.id === this.editingEdgeLabelId)
+        ? this.renderEdgeLabelMask(defs, edge.id, edge.label ?? "", geometry.midpoint)
+        : null;
 
     if (edge.id && !edge.mention) {
       const hitPath = createSvgElement(this.contentEl, "path");
@@ -2359,6 +2653,9 @@ export class WhiteboardView extends FileView {
     path.addClass(edge.mention ? "whiteboard-edge whiteboard-edge-mention" : "whiteboard-edge");
     path.toggleClass("is-selected", isSelected);
     path.setAttr("d", pathData);
+    if (maskId) {
+      path.setAttr("mask", `url(#${maskId})`);
+    }
     if (!edge.mention && edge.color) {
       path.style.stroke = edge.color;
     }
@@ -2380,6 +2677,64 @@ export class WhiteboardView extends FileView {
     }
   }
 
+  private renderEdgeLabelMask(defs: SVGDefsElement, edgeId: string, label: string, point: Point): string {
+    const maskId = this.edgeLabelMaskId(edgeId);
+    const size = this.edgeLabelMaskSize(label);
+    const mask = createSvgElement(this.contentEl, "mask");
+    mask.setAttr("id", maskId);
+    mask.setAttr("maskUnits", "userSpaceOnUse");
+    mask.setAttr("x", "-1000000");
+    mask.setAttr("y", "-1000000");
+    mask.setAttr("width", "2000000");
+    mask.setAttr("height", "2000000");
+
+    const visibleArea = createSvgElement(this.contentEl, "rect");
+    visibleArea.setAttr("x", "-1000000");
+    visibleArea.setAttr("y", "-1000000");
+    visibleArea.setAttr("width", "2000000");
+    visibleArea.setAttr("height", "2000000");
+    visibleArea.setAttr("fill", "white");
+    mask.appendChild(visibleArea);
+
+    const cutout = createSvgElement(this.contentEl, "rect");
+    cutout.setAttr("x", String(point.x - size.width / 2));
+    cutout.setAttr("y", String(point.y - size.height / 2));
+    cutout.setAttr("width", String(size.width));
+    cutout.setAttr("height", String(size.height));
+    cutout.setAttr("rx", String(size.height / 2));
+    cutout.setAttr("ry", String(size.height / 2));
+    cutout.setAttr("fill", "black");
+    cutout.setAttr("data-edge-label-mask-cutout", edgeId);
+    mask.appendChild(cutout);
+    defs.appendChild(mask);
+    return maskId;
+  }
+
+  private updateEdgeLabelMask(edgeId: string, label: string, point: Point): void {
+    const cutout =
+      Array.from(this.edgeSvgEl?.querySelectorAll<SVGRectElement>("rect[data-edge-label-mask-cutout]") ?? []).find(
+        (element) => element.getAttr("data-edge-label-mask-cutout") === edgeId
+      ) ?? null;
+    if (!cutout) {
+      return;
+    }
+    const size = this.edgeLabelMaskSize(label);
+    cutout.setAttr("x", String(point.x - size.width / 2));
+    cutout.setAttr("y", String(point.y - size.height / 2));
+    cutout.setAttr("width", String(size.width));
+    cutout.setAttr("height", String(size.height));
+    cutout.setAttr("rx", String(size.height / 2));
+    cutout.setAttr("ry", String(size.height / 2));
+  }
+
+  private edgeLabelMaskId(edgeId: string): string {
+    return `${this.edgeMarkerId}-label-mask-${edgeId.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+  }
+
+  private edgeLabelMaskSize(label: string): Size {
+    return this.edgeLabelLayout(label);
+  }
+
   private renderEdgeLabelControl(edgeId: string, label: string | undefined, point: Point, color: string | undefined): void {
     if (!this.edgeOverlayEl) {
       return;
@@ -2391,8 +2746,10 @@ export class WhiteboardView extends FileView {
     if (!visibleLabel && !isSelected && !isEditing) {
       return;
     }
+    const labelColor = "var(--text-normal)";
 
     if (isEditing) {
+      const inputLabelColor = color ?? labelColor;
       const input = this.edgeOverlayEl.createEl("input", {
         cls: "whiteboard-edge-label-input",
         attr: {
@@ -2401,10 +2758,10 @@ export class WhiteboardView extends FileView {
           "aria-label": "Edge label"
         }
       });
-      if (color) {
-        input.style.setProperty("--whiteboard-edge-label-color", color);
-      }
-      input.style.setProperty("--whiteboard-edge-label-edit-width", `${this.edgeLabelEditWidth(visibleLabel)}px`);
+      input.style.setProperty("--whiteboard-edge-label-color", inputLabelColor);
+      const editWidth = this.edgeLabelEditWidth(visibleLabel);
+      input.setAttr("data-whiteboard-edge-label-edit-width-base", String(editWidth));
+      input.style.setProperty("--whiteboard-edge-label-edit-width", `${editWidth * this.viewportZoom()}px`);
       this.positionEdgeOverlay(input, point);
 
       let committed = false;
@@ -2417,6 +2774,12 @@ export class WhiteboardView extends FileView {
       };
       input.addEventListener("pointerdown", (event) => event.stopPropagation());
       input.addEventListener("click", (event) => event.stopPropagation());
+      input.addEventListener("input", () => {
+        const nextWidth = this.edgeLabelEditWidth(input.value);
+        input.setAttr("data-whiteboard-edge-label-edit-width-base", String(nextWidth));
+        input.style.setProperty("--whiteboard-edge-label-edit-width", `${nextWidth * this.viewportZoom()}px`);
+        this.updateEdgeLabelMask(edgeId, input.value, point);
+      });
       input.addEventListener("contextmenu", (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -2456,9 +2819,7 @@ export class WhiteboardView extends FileView {
     button.toggleClass("is-empty", !visibleLabel);
     button.toggleClass("is-selected", isSelected);
     button.setText(visibleLabel);
-    if (color) {
-      button.style.setProperty("--whiteboard-edge-label-color", color);
-    }
+    button.style.setProperty("--whiteboard-edge-label-color", labelColor);
     this.positionEdgeOverlay(button, point);
     button.addEventListener("pointerdown", (event) => {
       event.preventDefault();
@@ -2486,7 +2847,86 @@ export class WhiteboardView extends FileView {
   }
 
   private edgeLabelEditWidth(label: string): number {
-    return Math.min(220, Math.max(44, label.length * 8 + 22));
+    return this.edgeLabelLayout(label).width;
+  }
+
+  private edgeLabelLayout(label: string): Size {
+    const text = label.trim().replace(/\s+/g, " ");
+    if (!text) {
+      return { width: EDGE_LABEL_MIN_WIDTH, height: EDGE_LABEL_MIN_HEIGHT };
+    }
+
+    const maxContentWidth = EDGE_LABEL_MAX_WIDTH - EDGE_LABEL_PADDING_X * 2;
+    const lines = this.wrapEdgeLabelText(text, maxContentWidth);
+    const longestLine = Math.max(...lines.map((line) => this.edgeLabelTextWidth(line)));
+    return {
+      width: Math.min(EDGE_LABEL_MAX_WIDTH, Math.max(EDGE_LABEL_MIN_WIDTH, longestLine + EDGE_LABEL_PADDING_X * 2)),
+      height: Math.max(EDGE_LABEL_MIN_HEIGHT, lines.length * EDGE_LABEL_FONT_SIZE * EDGE_LABEL_LINE_HEIGHT + EDGE_LABEL_PADDING_Y * 2)
+    };
+  }
+
+  private wrapEdgeLabelText(text: string, maxContentWidth: number): string[] {
+    const lines: string[] = [];
+    let currentLine = "";
+    for (const word of text.split(" ")) {
+      const nextLine = currentLine ? `${currentLine} ${word}` : word;
+      if (this.edgeLabelTextWidth(nextLine) <= maxContentWidth) {
+        currentLine = nextLine;
+        continue;
+      }
+      if (currentLine) {
+        lines.push(currentLine);
+      }
+      if (this.edgeLabelTextWidth(word) <= maxContentWidth) {
+        currentLine = word;
+      } else {
+        const split = this.splitEdgeLabelWord(word, maxContentWidth);
+        lines.push(...split.slice(0, -1));
+        currentLine = split[split.length - 1] ?? "";
+      }
+    }
+    if (currentLine) {
+      lines.push(currentLine);
+    }
+    return lines.length > 0 ? lines : [text];
+  }
+
+  private splitEdgeLabelWord(word: string, maxContentWidth: number): string[] {
+    const lines: string[] = [];
+    let currentLine = "";
+    for (const char of Array.from(word)) {
+      const nextLine = `${currentLine}${char}`;
+      if (currentLine && this.edgeLabelTextWidth(nextLine) > maxContentWidth) {
+        lines.push(currentLine);
+        currentLine = char;
+      } else {
+        currentLine = nextLine;
+      }
+    }
+    if (currentLine) {
+      lines.push(currentLine);
+    }
+    return lines;
+  }
+
+  private edgeLabelTextWidth(text: string): number {
+    return Array.from(text).reduce((width, char) => width + this.edgeLabelCharWidth(char), 0);
+  }
+
+  private edgeLabelCharWidth(char: string): number {
+    if (/\s/.test(char)) {
+      return 3.2;
+    }
+    if (/[\u3400-\u9fff]/.test(char)) {
+      return EDGE_LABEL_FONT_SIZE;
+    }
+    if (/[A-Z0-9]/.test(char)) {
+      return 6.8;
+    }
+    if (/[.,:;|!'"`]/.test(char)) {
+      return 3.4;
+    }
+    return 6.1;
   }
 
   private renderEdgeEndpointControl(
@@ -2599,8 +3039,33 @@ export class WhiteboardView extends FileView {
   }
 
   private positionEdgeOverlay(element: HTMLElement, point: Point): void {
-    element.style.setProperty("--whiteboard-edge-overlay-x", `${point.x}px`);
-    element.style.setProperty("--whiteboard-edge-overlay-y", `${point.y}px`);
+    element.setAttr("data-whiteboard-world-x", String(point.x));
+    element.setAttr("data-whiteboard-world-y", String(point.y));
+    this.applyEdgeOverlayPosition(element, point);
+  }
+
+  private applyEdgeOverlayPosition(element: HTMLElement, point: Point): void {
+    const viewportPoint = this.worldToViewportPoint(point);
+    element.style.setProperty("--whiteboard-edge-overlay-x", `${viewportPoint.x}px`);
+    element.style.setProperty("--whiteboard-edge-overlay-y", `${viewportPoint.y}px`);
+  }
+
+  private updateEdgeOverlayPositions(): void {
+    if (!this.edgeOverlayEl) {
+      return;
+    }
+    const zoom = this.viewportZoom();
+    this.edgeOverlayEl.querySelectorAll<HTMLElement>("[data-whiteboard-world-x][data-whiteboard-world-y]").forEach((element) => {
+      const x = Number(element.getAttr("data-whiteboard-world-x"));
+      const y = Number(element.getAttr("data-whiteboard-world-y"));
+      if (Number.isFinite(x) && Number.isFinite(y)) {
+        this.applyEdgeOverlayPosition(element, { x, y });
+      }
+      const editWidth = Number(element.getAttr("data-whiteboard-edge-label-edit-width-base"));
+      if (Number.isFinite(editWidth)) {
+        element.style.setProperty("--whiteboard-edge-label-edit-width", `${editWidth * zoom}px`);
+      }
+    });
   }
 
   private async selectEdge(edgeId: string): Promise<void> {
@@ -2916,6 +3381,7 @@ export class WhiteboardView extends FileView {
       this.edgePreviewEl.addClass("whiteboard-edge-preview");
       this.edgeSvgEl.appendChild(this.edgePreviewEl);
     }
+    this.applyEdgePreviewColor(undefined);
 
     const start = this.cardSidePoint(from, dragState.fromSide);
     dragState.targetCardId = null;
@@ -2973,6 +3439,7 @@ export class WhiteboardView extends FileView {
       this.edgePreviewEl.addClass("whiteboard-edge-preview");
       this.edgeSvgEl.appendChild(this.edgePreviewEl);
     }
+    this.applyEdgePreviewColor(this.findEdge(dragState.edgeId)?.color);
 
     const fixedPoint = this.cardSidePoint(fixedCard, dragState.fixedSide);
     dragState.targetCardId = null;
@@ -3024,6 +3491,17 @@ export class WhiteboardView extends FileView {
   private hideConnectionPreview(): void {
     this.edgePreviewEl?.remove();
     this.edgePreviewEl = null;
+  }
+
+  private applyEdgePreviewColor(color: string | undefined): void {
+    if (!this.edgePreviewEl) {
+      return;
+    }
+    if (color) {
+      this.edgePreviewEl.style.stroke = color;
+    } else {
+      this.edgePreviewEl.style.removeProperty("stroke");
+    }
   }
 
   private connectionDropTarget(
@@ -3970,10 +4448,70 @@ export class WhiteboardView extends FileView {
     this.stageEl.style.setProperty("--whiteboard-pan-x", `${viewport.x}px`);
     this.stageEl.style.setProperty("--whiteboard-pan-y", `${viewport.y}px`);
     this.stageEl.style.setProperty("--whiteboard-zoom", String(viewport.zoom));
-    this.viewportEl.style.setProperty("--whiteboard-grid-size", `${this.model.settings.gridSize * viewport.zoom}px`);
+    const settings = this.model.settings;
+    const smallGridSize = Math.max(1, settings.gridSize * viewport.zoom);
+    const largeGridSize = Math.max(1, settings.gridSize * settings.gridMajorEvery * viewport.zoom);
+    const minorLineWidth = clampCanvasNumber(settings.gridMinorLineWidth, 0.5, 4);
+    const majorLineWidth = clampCanvasNumber(settings.gridMajorLineWidth, 0.5, 6);
+    const canvasColor = settings.canvasColor.trim();
+    const gridColor = settings.gridColor.trim() || DEFAULT_GRID_COLOR;
+    const smallGridVisible = viewport.zoom >= settings.gridMinorMinZoom;
+    this.viewportEl.toggleClass("whiteboard-grid-hidden", !settings.gridShow);
+    this.viewportEl.toggleClass("whiteboard-grid-style-lines", settings.gridStyle === "lines");
+    this.viewportEl.toggleClass("whiteboard-grid-style-dots", settings.gridStyle === "dots");
+    if (canvasColor) {
+      this.viewportEl.style.setProperty("--whiteboard-canvas-color", canvasColor);
+    } else {
+      this.viewportEl.style.removeProperty("--whiteboard-canvas-color");
+    }
+    this.viewportEl.style.setProperty("--whiteboard-grid-color", gridColor);
+    this.viewportEl.style.setProperty(
+      "--whiteboard-grid-minor-color",
+      smallGridVisible ? "color-mix(in srgb, var(--whiteboard-grid-color) 34%, transparent)" : "transparent"
+    );
+    this.viewportEl.style.setProperty("--whiteboard-grid-size", `${smallGridSize}px`);
+    this.viewportEl.style.setProperty("--whiteboard-grid-major-size", `${largeGridSize}px`);
+    this.viewportEl.style.setProperty("--whiteboard-grid-line-width", `${minorLineWidth}px`);
+    this.viewportEl.style.setProperty("--whiteboard-grid-major-line-width", `${majorLineWidth}px`);
+    this.viewportEl.style.setProperty("--whiteboard-grid-dot-size", `${Math.max(1, minorLineWidth * 0.85)}px`);
+    this.viewportEl.style.setProperty("--whiteboard-grid-major-dot-size", `${Math.max(1.5, majorLineWidth * 0.9)}px`);
     this.viewportEl.style.setProperty("--whiteboard-grid-x", `${viewport.x}px`);
     this.viewportEl.style.setProperty("--whiteboard-grid-y", `${viewport.y}px`);
+    this.applyEdgeViewport();
+    this.applyEdgeLabelScale();
+    this.updateEdgeOverlayPositions();
     this.updateEdgeToolboxPosition();
+  }
+
+  private applyEdgeViewport(): void {
+    if (!this.edgeSvgEl || !this.viewportEl || !this.model) {
+      return;
+    }
+    const zoom = this.viewportZoom();
+    const width = Math.max(1, this.viewportEl.clientWidth);
+    const height = Math.max(1, this.viewportEl.clientHeight);
+    const left = -this.model.viewport.x / zoom;
+    const top = -this.model.viewport.y / zoom;
+    this.edgeSvgEl.setAttr("viewBox", `${left} ${top} ${width / zoom} ${height / zoom}`);
+  }
+
+  private applyEdgeLabelScale(): void {
+    if (!this.edgeOverlayEl) {
+      return;
+    }
+    const scale = this.viewportZoom();
+    this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-min-width", `${EDGE_LABEL_MIN_WIDTH * scale}px`);
+    this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-max-width", `${EDGE_LABEL_MAX_WIDTH * scale}px`);
+    this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-edit-min-width", `${EDGE_LABEL_MIN_WIDTH * scale}px`);
+    this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-min-height", `${EDGE_LABEL_MIN_HEIGHT * scale}px`);
+    this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-padding-y", `${EDGE_LABEL_PADDING_Y * scale}px`);
+    this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-padding-x", `${EDGE_LABEL_PADDING_X * scale}px`);
+    this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-font-size", `${EDGE_LABEL_FONT_SIZE * scale}px`);
+    this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-line-height", String(EDGE_LABEL_LINE_HEIGHT));
+    this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-empty-size", `${16 * scale}px`);
+    this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-empty-dot-size", `${4 * scale}px`);
+    this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-empty-dot-margin", `${5 * scale}px`);
+    this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-border-width", `${Math.max(1, scale)}px`);
   }
 
   private applyCardBox(card: WhiteboardCard, element = this.cardElements.get(card.id)): void {
@@ -4091,14 +4629,14 @@ export class WhiteboardView extends FileView {
     }
     this.rootEl.querySelector(".whiteboard-floating-toolbar-status")?.setText(`${this.model.cards.length} cards`);
     this.rootEl
-      .querySelector<HTMLElement>('.whiteboard-toolbar-button[data-whiteboard-action="grid"]')
-      ?.toggleClass("is-active", this.model.settings.gridShow);
-    this.rootEl
       .querySelector<HTMLElement>('.whiteboard-toolbar-button[data-whiteboard-action="snap"]')
       ?.toggleClass("is-active", this.model.settings.gridSnap);
     this.rootEl
       .querySelector<HTMLElement>('.whiteboard-toolbar-button[data-whiteboard-action="mention-edges"]')
       ?.toggleClass("is-active", this.model.settings.mentionEdges);
+    this.rootEl
+      .querySelector<HTMLElement>('.whiteboard-toolbar-button[data-whiteboard-action="canvas-settings"]')
+      ?.toggleClass("is-active", Boolean(this.canvasSettingsPanelEl));
   }
 
   private bringCardsToFront(cardIds: string[]): void {
@@ -4235,6 +4773,10 @@ export class WhiteboardView extends FileView {
       x: this.model.viewport.x + point.x * this.model.viewport.zoom,
       y: this.model.viewport.y + point.y * this.model.viewport.zoom
     };
+  }
+
+  private viewportZoom(): number {
+    return Math.max(0.01, this.model?.viewport.zoom ?? 1);
   }
 
   private worldToClientPoint(point: Point): Point {
@@ -4405,6 +4947,22 @@ function isEditableTarget(target: HTMLElement): boolean {
     target.isContentEditable ||
     Boolean(target.closest(".cm-editor, .markdown-source-view"))
   );
+}
+
+function clampCanvasNumber(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) {
+    return min;
+  }
+  return Math.min(max, Math.max(min, value));
+}
+
+function formatCanvasNumber(value: number): string {
+  return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
+}
+
+function colorInputValue(value: string, fallback: string): string {
+  const trimmed = value.trim();
+  return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed : fallback;
 }
 
 function createSvgElement<K extends keyof SVGElementTagNameMap>(owner: HTMLElement, tag: K): SVGElementTagNameMap[K] {

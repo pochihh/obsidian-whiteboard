@@ -3,6 +3,7 @@ export const VIEW_TYPE_WHITEBOARD = "whiteboard-view";
 export type CardType = "note" | "whiteboard" | "text" | "media";
 export type AutoIncludeMode = "off" | "current-folder" | "recursive";
 export type CardColor = "default" | "yellow" | "green" | "blue" | "red" | "purple";
+export type GridStyle = "lines" | "dots";
 
 export interface ViewportState {
   x: number;
@@ -12,6 +13,13 @@ export interface ViewportState {
 
 export interface BoardSettings {
   gridSize: number;
+  gridMajorEvery: number;
+  gridMinorLineWidth: number;
+  gridMajorLineWidth: number;
+  gridStyle: GridStyle;
+  gridMinorMinZoom: number;
+  canvasColor: string;
+  gridColor: string;
   gridSnap: boolean;
   gridShow: boolean;
   defaultCardWidth: number;
@@ -87,6 +95,13 @@ export interface WhiteboardPluginSettings {
   cardRenderer: "legacy" | "obsidian";
   defaultEditMode: "live-preview" | "source";
   gridSize: number;
+  gridMajorEvery: number;
+  gridMinorLineWidth: number;
+  gridMajorLineWidth: number;
+  gridStyle: GridStyle;
+  gridMinorMinZoom: number;
+  canvasColor: string;
+  gridColor: string;
   showGrid: boolean;
   snapToGrid: boolean;
   autoIncludeFolderNotes: AutoIncludeMode;

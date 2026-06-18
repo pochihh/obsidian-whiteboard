@@ -1,5 +1,5 @@
 import { App, DropdownComponent, Plugin, PluginSettingTab, Setting } from "obsidian";
-import type { WhiteboardPluginSettings, AutoIncludeMode, CardColor } from "./types";
+import type { WhiteboardPluginSettings, AutoIncludeMode, CardColor, GridStyle } from "./types";
 
 export const DEFAULT_SETTINGS: WhiteboardPluginSettings = {
   defaultWhiteboardFilenameMode: "folder-name",
@@ -11,6 +11,13 @@ export const DEFAULT_SETTINGS: WhiteboardPluginSettings = {
   cardRenderer: "obsidian",
   defaultEditMode: "live-preview",
   gridSize: 24,
+  gridMajorEvery: 5,
+  gridMinorLineWidth: 1,
+  gridMajorLineWidth: 1.5,
+  gridStyle: "lines",
+  gridMinorMinZoom: 0.55,
+  canvasColor: "",
+  gridColor: "#808080",
   showGrid: true,
   snapToGrid: true,
   autoIncludeFolderNotes: "off",
@@ -162,14 +169,114 @@ export class WhiteboardSettingTab extends PluginSettingTab {
     new Setting(containerEl).setName("Grid and navigation").setHeading();
 
     new Setting(containerEl)
-      .setName("Grid size")
+      .setName("Canvas color")
+      .setDesc("Default canvas CSS color for new whiteboards. Leave empty to follow the Obsidian theme.")
+      .addText((text) => {
+        text
+          .setPlaceholder("Theme default")
+          .setValue(this.host.settings.canvasColor)
+          .onChange(async (value) => {
+            this.host.settings.canvasColor = value.trim();
+            await this.host.saveSettings();
+          });
+      });
+
+    new Setting(containerEl)
+      .setName("Grid color")
+      .setDesc("Default grid CSS color for new whiteboards.")
+      .addText((text) => {
+        text
+          .setPlaceholder("#808080")
+          .setValue(this.host.settings.gridColor)
+          .onChange(async (value) => {
+            this.host.settings.gridColor = value.trim() || "#808080";
+            await this.host.saveSettings();
+          });
+      });
+
+    new Setting(containerEl)
+      .setName("Grid style")
+      .addDropdown((dropdown) => {
+        dropdown
+          .addOption("lines", "Lines")
+          .addOption("dots", "Dots")
+          .setValue(this.host.settings.gridStyle)
+          .onChange(async (value) => {
+            this.host.settings.gridStyle = value as GridStyle;
+            await this.host.saveSettings();
+          });
+      });
+
+    new Setting(containerEl)
+      .setName("Grid spacing")
+      .setDesc("Distance between minor grid marks in canvas units.")
       .addText((text) => {
         text
           .setValue(String(this.host.settings.gridSize))
           .onChange(async (value) => {
             const parsed = Number.parseInt(value, 10);
             if (Number.isFinite(parsed)) {
-              this.host.settings.gridSize = Math.max(8, parsed);
+              this.host.settings.gridSize = clampNumber(parsed, 4, 256);
+              await this.host.saveSettings();
+            }
+          });
+      });
+
+    new Setting(containerEl)
+      .setName("Major grid interval")
+      .setDesc("Number of grid spacing units between major grid marks.")
+      .addText((text) => {
+        text
+          .setValue(String(this.host.settings.gridMajorEvery))
+          .onChange(async (value) => {
+            const parsed = Number.parseInt(value, 10);
+            if (Number.isFinite(parsed)) {
+              this.host.settings.gridMajorEvery = clampNumber(parsed, 2, 20);
+              await this.host.saveSettings();
+            }
+          });
+      });
+
+    new Setting(containerEl)
+      .setName("Minor line width")
+      .setDesc("Minor grid line or dot size in CSS pixels.")
+      .addText((text) => {
+        text
+          .setValue(String(this.host.settings.gridMinorLineWidth))
+          .onChange(async (value) => {
+            const parsed = Number.parseFloat(value);
+            if (Number.isFinite(parsed)) {
+              this.host.settings.gridMinorLineWidth = clampNumber(parsed, 0.5, 4);
+              await this.host.saveSettings();
+            }
+          });
+      });
+
+    new Setting(containerEl)
+      .setName("Major line width")
+      .setDesc("Major grid line or dot size in CSS pixels.")
+      .addText((text) => {
+        text
+          .setValue(String(this.host.settings.gridMajorLineWidth))
+          .onChange(async (value) => {
+            const parsed = Number.parseFloat(value);
+            if (Number.isFinite(parsed)) {
+              this.host.settings.gridMajorLineWidth = clampNumber(parsed, 0.5, 6);
+              await this.host.saveSettings();
+            }
+          });
+      });
+
+    new Setting(containerEl)
+      .setName("Hide minor grid below zoom")
+      .setDesc("Minor grid marks are hidden below this zoom; major grid marks remain visible.")
+      .addText((text) => {
+        text
+          .setValue(String(this.host.settings.gridMinorMinZoom))
+          .onChange(async (value) => {
+            const parsed = Number.parseFloat(value);
+            if (Number.isFinite(parsed)) {
+              this.host.settings.gridMinorMinZoom = clampNumber(parsed, 0, 2);
               await this.host.saveSettings();
             }
           });
@@ -250,4 +357,8 @@ function addColorOptions(dropdown: DropdownComponent): DropdownComponent {
     .addOption("blue", "Blue")
     .addOption("red", "Red")
     .addOption("purple", "Purple");
+}
+
+function clampNumber(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
 }

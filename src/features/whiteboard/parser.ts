@@ -3,6 +3,7 @@ import type {
   AutoIncludeMode,
   BoardSettings,
   CardColor,
+  GridStyle,
   ViewportState,
   WhiteboardCard,
   WhiteboardEdge,
@@ -135,6 +136,13 @@ export function syncModelLinksFromWhiteboardMarkdown(existingContent: string, mo
 export function defaultBoardSettings(settings: WhiteboardPluginSettings): BoardSettings {
   return {
     gridSize: settings.gridSize,
+    gridMajorEvery: settings.gridMajorEvery,
+    gridMinorLineWidth: settings.gridMinorLineWidth,
+    gridMajorLineWidth: settings.gridMajorLineWidth,
+    gridStyle: settings.gridStyle,
+    gridMinorMinZoom: settings.gridMinorMinZoom,
+    canvasColor: settings.canvasColor,
+    gridColor: settings.gridColor,
     gridSnap: settings.snapToGrid,
     gridShow: settings.showGrid,
     defaultCardWidth: settings.defaultCardWidth,
@@ -151,7 +159,14 @@ function boardSettingsFromFrontmatter(frontmatter: Record<string, unknown>, glob
   const defaultCard = objectValue(frontmatter.default_card);
 
   return {
-    gridSize: numberValue(grid.size, defaults.gridSize),
+    gridSize: clampNumber(numberValue(grid.size, defaults.gridSize), 4, 256),
+    gridMajorEvery: clampNumber(numberValue(grid.major_every, defaults.gridMajorEvery), 2, 20),
+    gridMinorLineWidth: clampNumber(numberValue(grid.line_width, defaults.gridMinorLineWidth), 0.5, 4),
+    gridMajorLineWidth: clampNumber(numberValue(grid.major_line_width, defaults.gridMajorLineWidth), 0.5, 6),
+    gridStyle: gridStyleValue(grid.style, defaults.gridStyle),
+    gridMinorMinZoom: clampNumber(numberValue(grid.hide_small_below_zoom, defaults.gridMinorMinZoom), 0, 2),
+    canvasColor: cssColorValue(grid.canvas_color, defaults.canvasColor),
+    gridColor: cssColorValue(grid.color, defaults.gridColor) || "#808080",
     gridSnap: booleanValue(grid.snap, defaults.gridSnap),
     gridShow: booleanValue(grid.show, defaults.gridShow),
     defaultCardWidth: numberValue(defaultCard.width, defaults.defaultCardWidth),
@@ -168,6 +183,13 @@ function boardSettingsToFrontmatter(settings: BoardSettings): Record<string, unk
     whiteboard_version: 2,
     grid: {
       size: settings.gridSize,
+      major_every: settings.gridMajorEvery,
+      line_width: settings.gridMinorLineWidth,
+      major_line_width: settings.gridMajorLineWidth,
+      style: settings.gridStyle,
+      hide_small_below_zoom: settings.gridMinorMinZoom,
+      canvas_color: settings.canvasColor,
+      color: settings.gridColor,
       snap: settings.gridSnap,
       show: settings.gridShow
     },
@@ -478,6 +500,22 @@ function numberValue(value: unknown, fallback: number): number {
 
 function booleanValue(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
+}
+
+function cssColorValue(value: unknown, fallback: string): string {
+  if (typeof value !== "string") {
+    return fallback;
+  }
+  const trimmed = value.trim();
+  return trimmed === "default" ? "" : trimmed;
+}
+
+function gridStyleValue(value: unknown, fallback: GridStyle): GridStyle {
+  return value === "lines" || value === "dots" ? value : fallback;
+}
+
+function clampNumber(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
 }
 
 function cardColorValue(value: unknown, fallback: CardColor): CardColor {

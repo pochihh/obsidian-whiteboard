@@ -2,8 +2,11 @@ export const VIEW_TYPE_WHITEBOARD = "whiteboard-view";
 
 export type CardType = "note" | "whiteboard" | "text" | "media";
 export type AutoIncludeMode = "off" | "current-folder" | "recursive";
-export type CardColor = "default" | "yellow" | "green" | "blue" | "red" | "purple";
+export type CardColor = "default" | "yellow" | "green" | "blue" | "red" | "purple" | "gray";
+export type EdgeArrowhead = "none" | "arrow" | "triangle" | "triangle-outline";
+export type EdgeLabelSize = "small" | "medium" | "large" | "xlarge";
 export type GridStyle = "lines" | "dots";
+export type StrokeStyle = "solid" | "dashed" | "dotted";
 
 export interface ViewportState {
   x: number;
@@ -40,6 +43,10 @@ export interface WhiteboardCard {
   width?: number;
   height?: number;
   color?: CardColor;
+  fillColor?: string;
+  strokeWidth?: number;
+  strokeColor?: string;
+  strokeStyle?: StrokeStyle;
   mode?: "live-preview" | "source" | "preview";
   collapsed?: boolean;
   showTitle?: boolean;
@@ -53,10 +60,12 @@ export interface WhiteboardEdge {
   fromSide?: "top" | "right" | "bottom" | "left" | "auto";
   toSide?: "top" | "right" | "bottom" | "left" | "auto";
   label?: string;
-  fromArrow?: boolean;
-  toArrow?: boolean;
-  style?: "solid" | "dashed" | "dotted";
+  fromArrowhead?: EdgeArrowhead;
+  toArrowhead?: EdgeArrowhead;
+  style?: StrokeStyle;
   color?: string;
+  strokeWidth?: number;
+  labelSize?: EdgeLabelSize;
   graphMode?: "whiteboard-only" | "source-note-link";
 }
 

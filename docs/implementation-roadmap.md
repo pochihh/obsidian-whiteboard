@@ -1,6 +1,6 @@
 # Implementation Roadmap
 
-Implementation status updated: 2026-06-14
+Implementation status updated: 2026-06-19
 
 ## Architecture
 
@@ -79,8 +79,10 @@ Current performance strategy:
 - Preserve embedded Obsidian Markdown views across chrome/layout updates when possible.
 - Append newly inserted cards instead of remounting the full board.
 - Resize, rename, and local note-frontmatter writes refresh only affected cards when possible.
+- Style and canvas-setting changes update cards/edges without remounting embedded note views.
 - Debounce board saves.
 - Recompute edges during drag without remounting cards.
+- Edge SVG uses a viewport viewBox so paths and labels stay crisp while zooming.
 
 Future performance strategy:
 
@@ -105,19 +107,26 @@ Future performance strategy:
 - Mention edge toggle.
 - Explicit edge render from existing data.
 - Contextual connection anchors and temporary connecting state.
-- Explicit edge create/delete, center labels, endpoint dragging, and endpoint arrow toggles.
+- Explicit edge create/delete, center labels, endpoint dragging, and endpoint arrowhead type controls.
+- Multi-select for cards and edges, including mixed card/edge selections.
+- Bottom-left style toolbox for card and edge styling.
+- Card stroke and fill styling.
+- Edge stroke color, stroke style, stroke width, label size, and arrowhead type styling.
+- Bottom-right floating toolbar and canvas settings panel.
+- Board-level canvas color, grid color, grid/dot style, spacing, major interval, line/dot size, and fine-grid visibility.
 - Organized canvas/card/multi-card/native-note menus.
 - Incremental rendering for common card updates.
 
 ## Remaining V1 Work
 
-1. Harden embedded Live Preview and Source editing.
-2. Expose stored template and note naming settings in the settings UI.
-3. Add commands for mentioned notes, linked notes, and backlinks.
-4. Add promote-mention-edge behavior.
-5. Add alignment and tidy commands.
-6. Add card style actions for reusable note defaults and board overrides.
-7. Performance-test larger boards.
+1. Manual QA and polish for style toolbox, canvas settings, and theme adaptation.
+2. Harden embedded Live Preview and Source editing.
+3. Expose stored template and note naming settings in the settings UI.
+4. Add commands for mentioned notes, linked notes, and backlinks.
+5. Add promote-mention-edge behavior.
+6. Add alignment and tidy commands.
+7. Add card style actions for reusable note defaults and board overrides.
+8. Performance-test larger boards.
 
 ## Milestones
 
@@ -187,7 +196,7 @@ Implemented:
 - Edge create/delete.
 - Edge center labels.
 - Endpoint dragging.
-- Independent endpoint arrow toggles with no semantic direction field.
+- Independent endpoint arrowhead types with no semantic direction field.
 
 Planned:
 
@@ -218,12 +227,18 @@ Status: in progress.
 Implemented:
 
 - Card color controls.
+- Card fill and stroke controls.
+- Edge color, stroke, arrowhead, and label-size controls.
+- Shared card/edge style toolbox.
+- Canvas appearance and grid settings panel.
 - Organized menu behavior.
 - Smooth whiteboard opening.
 - Reduced unnecessary remounting.
+- Cleaned up duplicate/stale tooltip behavior in plugin-owned controls.
 
 Planned:
 
+- Manual QA pass for the new style and canvas controls.
 - Alignment commands.
 - Tidy selection.
 - Card style default/override actions.

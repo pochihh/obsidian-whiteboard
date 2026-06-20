@@ -1,14 +1,14 @@
 # Current Focus Progress
 
-Last updated: 2026-06-14
+Last updated: 2026-06-19
 
 This is the single working progress record. Use it for what is true in the current build, what is actively being hardened, and what should happen next.
 
 ## Current Focus
 
-Stabilize embedded Obsidian note cards inside the whiteboard.
+Polish the card, edge, and canvas styling experience after the embedded note-card baseline.
 
-The current target is a Heptabase-like note card experience:
+The current target is a Heptabase-like visual note-taking surface:
 
 - Card content is the note itself, mounted as an embedded Obsidian Markdown view.
 - Default card mode is Live Preview.
@@ -16,6 +16,8 @@ The current target is a Heptabase-like note card experience:
 - Per-card Reading mode is removed. If Reading mode returns, it should be whiteboard-wide.
 - There is no special title block. Any `# Heading` is ordinary note content.
 - The backing file name appears only in the hover/focus row and is renamed separately.
+- Cards and explicit edges share a compact styling toolbox when selected.
+- Canvas settings live in a bottom-right floating settings panel.
 
 ## Implemented Now
 
@@ -51,31 +53,47 @@ The current target is a Heptabase-like note card experience:
 - Connection UX direction is settled as contextual anchors, not a persistent toolbar mode.
 - Selected/focused cards show connection anchors. Multi-selected cards all show anchors.
 - Starting from an anchor enters a temporary connecting state with a live preview edge and destination anchors.
-- Edge arrows are independent endpoint toggles. There is no semantic edge direction field.
+- Edge arrowheads are independent endpoint type settings. There is no semantic edge direction field.
 - Explicit edges can be created from anchors, selected, deleted, labeled inline, reconnected by endpoint dragging, and edited from edge menus.
-- Selected edges show a floating toolbox for color and endpoint arrow toggles.
+- Cards and edges can be selected together.
+- Drag-select includes cards and edges.
+- Selected cards and edges show a bottom-left style toolbox.
+- Shared stroke controls apply to cards and edges together.
+- Card styling supports stroke color, stroke width, stroke style, and fill color.
+- Edge styling supports color, stroke width, stroke style, label size, and independent endpoint arrowhead types.
+- Edge labels render without a visible chip by masking the edge behind the text.
+- Edge label editing uses the same in-place visual treatment as the final label.
+- Edge SVG rendering uses a viewport viewBox so edges stay crisp when zoomed.
+- The bottom-right floating toolbar shows card count, zoom to fit, snap, mention edges, and canvas settings.
+- Canvas settings support canvas color, grid color, grid/dot style, spacing, major interval, line/dot size, and fine-grid visibility.
+- Canvas and style color controls use compact default-plus-six palettes and custom color inputs.
+- Whiteboard-owned tooltips use actual control labels only; duplicate custom tooltip layers were removed.
 - Empty-canvas click, right-click, or `Esc` cancels a pending connection.
 
 ## Current Gaps
 
-- Source mode needs manual QA inside cards after embedded view-state hardening.
+- Source mode needs continued manual QA inside cards after embedded view-state hardening.
+- Card and edge style controls need more manual QA across light/dark themes.
+- Card style actions for `Set as note default` and `Clear board override` are not implemented.
+- Style presets, text object styling, and frame styling are not implemented.
 - Embedded note editing needs performance testing with many cards.
 - Add-mentioned-notes, add-linked-notes, and add-backlinks commands are not implemented.
 - Promoting inferred mention edges into explicit edges is not implemented.
 - Alignment and tidy commands are not implemented.
-- Card style actions for `Set as note default` and `Clear board override` are not implemented.
 - Stored settings for new note template path and naming pattern still need settings UI exposure.
 - Large-board virtualization is not implemented.
 
 ## Next Steps
 
-1. Harden Live Preview and Source mode editing in embedded note cards.
-2. Add settings UI for new note template path and new note naming pattern.
-3. Add command surfaces for mentioned notes, backlinks, and outlinks.
-4. Add promote-mention-edge behavior.
-5. Add alignment and tidy commands that never automatically reflow existing boards.
-6. Add card style actions for note defaults and board override cleanup.
-7. Performance-test many embedded note cards before adding virtualization.
+1. Manually QA the current styling/canvas-settings surface in Obsidian after reload.
+2. Harden remaining card and edge style details that feel off in real use.
+3. Add card style actions for note defaults and board override cleanup.
+4. Harden Live Preview and Source mode editing in embedded note cards.
+5. Add settings UI for new note template path and new note naming pattern.
+6. Add command surfaces for mentioned notes, backlinks, and outlinks.
+7. Add promote-mention-edge behavior.
+8. Add alignment and tidy commands that never automatically reflow existing boards.
+9. Performance-test many embedded note cards before adding virtualization.
 
 ## Testing Notes
 

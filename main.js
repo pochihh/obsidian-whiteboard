@@ -176,7 +176,7 @@ var WhiteboardSettingTab = class extends import_obsidian.PluginSettingTab {
       });
     });
     new import_obsidian.Setting(containerEl).setName("Grid style").addDropdown((dropdown) => {
-      dropdown.addOption("lines", "Lines").addOption("dots", "Dots").setValue(this.host.settings.gridStyle).onChange(async (value) => {
+      dropdown.addOption("lines", "Grid").addOption("dots", "Dot").setValue(this.host.settings.gridStyle).onChange(async (value) => {
         this.host.settings.gridStyle = value;
         await this.host.saveSettings();
       });
@@ -982,7 +982,7 @@ function boardSettingsToFrontmatter(settings) {
       major_every: settings.gridMajorEvery,
       line_width: settings.gridMinorLineWidth,
       major_line_width: settings.gridMajorLineWidth,
-      style: settings.gridStyle,
+      style: settings.gridStyle === "lines" ? "grid" : "dot",
       hide_small_below_zoom: settings.gridMinorMinZoom,
       canvas_color: settings.canvasColor,
       color: settings.gridColor,
@@ -1129,8 +1129,8 @@ function reconcileEdges(markdownConnections, layoutEdges, cards) {
         id: makeEdgeId(from.id, to.id, existingIds),
         from: from.id,
         to: to.id,
-        fromArrow: false,
-        toArrow: true,
+        fromArrowhead: "none",
+        toArrowhead: "arrow",
         graphMode: "whiteboard-only"
       },
       label: connection.label
@@ -1170,6 +1170,10 @@ function serializeLayoutBlock(model) {
       width: card.width,
       height: card.height,
       color: card.color,
+      fillColor: card.fillColor,
+      strokeWidth: card.strokeWidth,
+      strokeColor: card.strokeColor,
+      strokeStyle: card.strokeStyle,
       mode: card.mode,
       z: card.z,
       collapsed: card.collapsed,
@@ -1234,10 +1238,13 @@ function normalizeLayoutEdge(edge, existingIds) {
   var _a;
   const id = edge.id || makeEdgeId(edge.from, edge.to, existingIds != null ? existingIds : /* @__PURE__ */ new Set());
   existingIds == null ? void 0 : existingIds.add(id);
+  const explicitFromArrowhead = edgeArrowheadValue(edge.fromArrowhead);
+  const explicitToArrowhead = edgeArrowheadValue(edge.toArrowhead);
+  const hasEndpointArrowheadState = explicitFromArrowhead !== void 0 || explicitToArrowhead !== void 0;
   const hasEndpointArrowState = typeof edge.fromArrow === "boolean" || typeof edge.toArrow === "boolean";
   const legacyDirected = edge.directed !== false;
-  const fromArrow = typeof edge.fromArrow === "boolean" ? edge.fromArrow : false;
-  const toArrow = typeof edge.toArrow === "boolean" ? edge.toArrow : hasEndpointArrowState ? false : legacyDirected;
+  const fromArrowhead = explicitFromArrowhead != null ? explicitFromArrowhead : hasEndpointArrowheadState ? "none" : typeof edge.fromArrow === "boolean" ? booleanArrowhead(edge.fromArrow) : "none";
+  const toArrowhead = explicitToArrowhead != null ? explicitToArrowhead : hasEndpointArrowheadState ? "none" : typeof edge.toArrow === "boolean" ? booleanArrowhead(edge.toArrow) : hasEndpointArrowState ? "none" : booleanArrowhead(legacyDirected);
   return {
     id,
     from: edge.from,
@@ -1245,12 +1252,23 @@ function normalizeLayoutEdge(edge, existingIds) {
     fromSide: connectionSideValue(edge.fromSide),
     toSide: connectionSideValue(edge.toSide),
     label: typeof edge.label === "string" ? edge.label : void 0,
-    fromArrow,
-    toArrow,
+    fromArrowhead,
+    toArrowhead,
     style: edge.style === "dashed" || edge.style === "dotted" || edge.style === "solid" ? edge.style : void 0,
     color: typeof edge.color === "string" ? edge.color : void 0,
+    strokeWidth: optionalNumberValue(edge.strokeWidth),
+    labelSize: edgeLabelSizeValue(edge.labelSize),
     graphMode: (_a = edge.graphMode) != null ? _a : "whiteboard-only"
   };
+}
+function edgeArrowheadValue(value) {
+  return value === "none" || value === "arrow" || value === "triangle" || value === "triangle-outline" ? value : void 0;
+}
+function booleanArrowhead(enabled) {
+  return enabled ? "arrow" : "none";
+}
+function edgeLabelSizeValue(value) {
+  return value === "small" || value === "medium" || value === "large" || value === "xlarge" ? value : void 0;
 }
 function connectionSideValue(value) {
   return value === "top" || value === "right" || value === "bottom" || value === "left" || value === "auto" ? value : void 0;
@@ -1261,6 +1279,10 @@ function objectValue(value) {
 function numberValue(value, fallback) {
   const parsed = typeof value === "number" ? value : Number.parseFloat(String(value));
   return Number.isFinite(parsed) ? parsed : fallback;
+}
+function optionalNumberValue(value) {
+  const parsed = typeof value === "number" ? value : Number.parseFloat(String(value));
+  return Number.isFinite(parsed) ? parsed : void 0;
 }
 function booleanValue(value, fallback) {
   return typeof value === "boolean" ? value : fallback;
@@ -1273,13 +1295,19 @@ function cssColorValue(value, fallback) {
   return trimmed === "default" ? "" : trimmed;
 }
 function gridStyleValue(value, fallback) {
-  return value === "lines" || value === "dots" ? value : fallback;
+  if (value === "grid" || value === "lines") {
+    return "lines";
+  }
+  if (value === "dot" || value === "dots") {
+    return "dots";
+  }
+  return fallback;
 }
 function clampNumber2(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
 function cardColorValue(value, fallback) {
-  if (value === "default" || value === "yellow" || value === "green" || value === "blue" || value === "red" || value === "purple") {
+  if (value === "default" || value === "yellow" || value === "green" || value === "blue" || value === "red" || value === "purple" || value === "gray") {
     return value;
   }
   return fallback;
@@ -1385,22 +1413,122 @@ var NoteSuggestModal = class extends import_obsidian6.FuzzySuggestModal {
 
 // src/features/whiteboard/view.ts
 var EDGE_ENDPOINT_EFFECTIVE_RADIUS = 40;
-var EDGE_LABEL_FONT_SIZE = 12;
+var EDGE_LABEL_FONT_SIZE_BY_SIZE = {
+  small: 13,
+  medium: 16,
+  large: 20,
+  xlarge: 24
+};
+var DEFAULT_EDGE_LABEL_SIZE = "medium";
 var EDGE_LABEL_LINE_HEIGHT = 1.1;
 var EDGE_LABEL_MAX_WIDTH = 160;
-var EDGE_LABEL_MIN_WIDTH = 18;
-var EDGE_LABEL_MIN_HEIGHT = 18;
 var EDGE_LABEL_PADDING_X = 8;
 var EDGE_LABEL_PADDING_Y = 3;
+var EDGE_LABEL_MIN_CONTENT_WIDTH = 28;
+var EDGE_LABEL_MIN_WIDTH = EDGE_LABEL_MIN_CONTENT_WIDTH + EDGE_LABEL_PADDING_X * 2;
+var EDGE_LABEL_MIN_HEIGHT = 18;
+var EDGE_LABEL_MASK_RADIUS = 4;
+var DEFAULT_EDGE_STROKE_WIDTH = 2;
+var DEFAULT_EDGE_FROM_ARROWHEAD = "none";
+var DEFAULT_EDGE_TO_ARROWHEAD = "arrow";
+var DEFAULT_STROKE_STYLE = "solid";
+var DEFAULT_CARD_VISIBLE_STROKE_WIDTH = 1;
+var SHARED_STROKE_WIDTH_OPTIONS = [0.5, 1, 2, 4];
+var EDGE_ARROWHEAD_OPTIONS = [
+  { label: "None", value: "none" },
+  { label: "Arrow", value: "arrow" },
+  { label: "Triangle", value: "triangle" },
+  { label: "Triangle (outlined)", value: "triangle-outline" }
+];
+var STROKE_STYLE_OPTIONS = [
+  { label: "None", value: "none" },
+  { label: "Solid", value: "solid" },
+  { label: "Dashed", value: "dashed" },
+  { label: "Dotted", value: "dotted" }
+];
 var DEFAULT_GRID_COLOR = "#808080";
+var CANVAS_GRID_STYLE_OPTIONS = [
+  { label: "None", value: "none" },
+  { label: "Grid", value: "grid" },
+  { label: "Dot", value: "dot" }
+];
+var CANVAS_GRID_SIZE_OPTIONS = [
+  { label: "16", value: 16 },
+  { label: "24", value: 24 },
+  { label: "32", value: 32 },
+  { label: "48", value: 48 }
+];
+var CANVAS_DOT_SIZE_OPTIONS = [
+  { label: "16", value: 16 },
+  { label: "24", value: 24 },
+  { label: "32", value: 32 },
+  { label: "40", value: 40 }
+];
+var CANVAS_GRID_MAJOR_OPTIONS = [
+  { label: "4x", value: 4 },
+  { label: "5x", value: 5 },
+  { label: "6x", value: 6 },
+  { label: "8x", value: 8 }
+];
+var CANVAS_FINE_GRID_VISIBILITY_OPTIONS = [
+  { label: "0%", value: 0 },
+  { label: "45%", value: 0.45 },
+  { label: "55%", value: 0.55 },
+  { label: "70%", value: 0.7 }
+];
+var CANVAS_GRID_LINE_WEIGHT_OPTIONS = [
+  { label: "S", value: "light", minorLineWidth: 0.5, majorLineWidth: 1 },
+  { label: "M", value: "regular", minorLineWidth: 1, majorLineWidth: 1.5 },
+  { label: "L", value: "bold", minorLineWidth: 1.5, majorLineWidth: 2.5 },
+  { label: "XL", value: "heavy", minorLineWidth: 2, majorLineWidth: 3 }
+];
+var CANVAS_DOT_WEIGHT_OPTIONS = [
+  { label: "S", value: "subtle", minorLineWidth: 0.75, majorLineWidth: 1.25 },
+  { label: "M", value: "regular", minorLineWidth: 1, majorLineWidth: 1.75 },
+  { label: "L", value: "clear", minorLineWidth: 1.4, majorLineWidth: 2.4 },
+  { label: "XL", value: "bold", minorLineWidth: 1.8, majorLineWidth: 3 }
+];
+var CANVAS_COLOR_OPTIONS = [
+  { label: "Theme color", value: null, swatch: "var(--background-primary)" },
+  { label: "Paper", value: "#ffffff", swatch: "#ffffff" },
+  { label: "Charcoal", value: "#18181b", swatch: "#18181b" },
+  { label: "Slate", value: "#1e293b", swatch: "#1e293b" },
+  { label: "Blueprint", value: "#153e75", swatch: "#153e75" },
+  { label: "Deep teal", value: "#123c3c", swatch: "#123c3c" },
+  { label: "Plum", value: "#312244", swatch: "#312244" }
+];
+var CANVAS_GRID_COLOR_OPTIONS = [
+  { label: "Default", value: DEFAULT_GRID_COLOR, swatch: DEFAULT_GRID_COLOR },
+  { label: "Light gray", value: "#cbd5e1", swatch: "#cbd5e1" },
+  { label: "Slate", value: "#64748b", swatch: "#64748b" },
+  { label: "Blueprint line", value: "#9dd6ff", swatch: "#9dd6ff" },
+  { label: "Blue", value: "#60a5fa", swatch: "#60a5fa" },
+  { label: "Teal", value: "#2dd4bf", swatch: "#2dd4bf" },
+  { label: "Violet", value: "#8b5cf6", swatch: "#8b5cf6" }
+];
 var EDGE_COLOR_OPTIONS = [
-  { label: "Theme color", value: null, swatch: null },
+  { label: "Theme color", value: null, swatch: "var(--interactive-accent)" },
   { label: "Red", value: "#e03131", swatch: "#e03131" },
   { label: "Orange", value: "#f08c00", swatch: "#f08c00" },
   { label: "Yellow", value: "#f2c94c", swatch: "#f2c94c" },
   { label: "Green", value: "#2f9e44", swatch: "#2f9e44" },
   { label: "Blue", value: "#1c7ed6", swatch: "#1c7ed6" },
   { label: "Purple", value: "#7950f2", swatch: "#7950f2" }
+];
+var CARD_COLOR_OPTIONS = [
+  { label: "Theme color", value: "default", swatch: "var(--background-primary)" },
+  { label: "Yellow", value: "yellow", swatch: "#f5d76e" },
+  { label: "Green", value: "green", swatch: "#76c893" },
+  { label: "Blue", value: "blue", swatch: "#74a7d8" },
+  { label: "Red", value: "red", swatch: "#df7b7b" },
+  { label: "Purple", value: "purple", swatch: "#a58bd8" },
+  { label: "Gray", value: "gray", swatch: "#94a3b8" }
+];
+var EDGE_LABEL_SIZE_OPTIONS = [
+  { label: "S", value: "small" },
+  { label: "M", value: "medium" },
+  { label: "L", value: "large" },
+  { label: "XL", value: "xlarge" }
 ];
 var WhiteboardView = class extends import_obsidian7.FileView {
   constructor(leaf, plugin) {
@@ -1421,6 +1549,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.cardChromeScopes = /* @__PURE__ */ new Map();
     this.cardConnectorScopes = /* @__PURE__ */ new Map();
     this.selectedCardIds = /* @__PURE__ */ new Set();
+    this.selectedEdgeIds = /* @__PURE__ */ new Set();
     this.activeEditorCardId = null;
     this.pendingFocusCardId = null;
     this.pendingFocusPoint = null;
@@ -1428,10 +1557,9 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.pendingRenameCardId = null;
     this.pendingEdgeFromId = null;
     this.pendingEdgeFromSide = null;
-    this.selectedEdgeId = null;
     this.editingEdgeLabelId = null;
     this.pendingEdgeLabelFocusId = null;
-    this.edgeMarkerId = `whiteboard-arrowhead-${Math.random().toString(36).slice(2)}`;
+    this.edgeMarkerBaseId = `whiteboard-arrowhead-${Math.random().toString(36).slice(2)}`;
     this.edgePreviewEl = null;
     this.mountingEmbeddedCardIds = /* @__PURE__ */ new Set();
     this.dragState = null;
@@ -1446,10 +1574,16 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.pendingWheelZoomDelta = 0;
     this.pendingWheelZoomPoint = null;
     this.wheelFrame = null;
+    this.viewportResizeFrame = null;
     this.activeMenu = null;
     this.activeMenuCleanup = null;
     this.canvasSettingsPanelEl = null;
     this.canvasSettingsButtonEl = null;
+    this.canvasSettingsContentScope = null;
+    this.selectionStyleToolboxEl = null;
+    this.selectionStyleToolboxScope = null;
+    this.selectionStyleToolboxSignature = "";
+    this.selectionStyleEditingElement = null;
     this.spaceDown = false;
     this.suppressNextContextMenu = false;
     this.plugin = plugin;
@@ -1466,16 +1600,26 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     return selected.done ? null : selected.value;
   }
   set selectedCardId(cardId) {
-    const hadSelectedEdge = Boolean(this.selectedEdgeId || this.editingEdgeLabelId);
+    const hadSelectedEdge = Boolean(this.selectedEdgeIds.size > 0 || this.editingEdgeLabelId);
     this.selectedCardIds.clear();
     if (cardId) {
       this.selectedCardIds.add(cardId);
     }
-    this.selectedEdgeId = null;
+    this.selectedEdgeIds.clear();
     this.editingEdgeLabelId = null;
     this.pendingEdgeLabelFocusId = null;
     if (hadSelectedEdge) {
       this.renderEdges();
+    }
+  }
+  get selectedEdgeId() {
+    const selected = this.selectedEdgeIds.values().next();
+    return selected.done ? null : selected.value;
+  }
+  set selectedEdgeId(edgeId) {
+    this.selectedEdgeIds.clear();
+    if (edgeId) {
+      this.selectedEdgeIds.add(edgeId);
     }
   }
   getViewType() {
@@ -1906,6 +2050,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       return;
     }
     for (const card of this.selectedCards()) {
+      card.fillColor = void 0;
       const note = card.path ? this.notes.get(card.path) : void 0;
       if (card.type === "note" && card.path && note && !note.defaults.color) {
         await this.updateNoteCardDefaults(card.path, { color });
@@ -1914,16 +2059,21 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       } else {
         card.color = color;
       }
+      this.applyCardBox(card);
     }
     await this.saveBoardNow();
-    this.render();
+    this.renderEdges();
+    this.applySelectionClasses();
   }
   render() {
+    var _a;
     this.captureActiveEditorDraft();
     this.unloadRenderScope();
     this.contentEl.empty();
     this.canvasSettingsPanelEl = null;
     this.canvasSettingsButtonEl = null;
+    (_a = this.canvasSettingsContentScope) == null ? void 0 : _a.unload();
+    this.canvasSettingsContentScope = null;
     if (!this.file || !this.model) {
       this.contentEl.createDiv({ cls: "whiteboard-empty", text: "Open a .whiteboard.md file." });
       return;
@@ -1944,6 +2094,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.edgeOverlayEl = this.viewportEl.createDiv({ cls: "whiteboard-edge-overlay-layer" });
     this.edgeToolboxLayerEl = this.viewportEl.createDiv({ cls: "whiteboard-edge-toolbox-layer" });
     this.renderFloatingToolbar(scope, this.viewportEl);
+    this.registerViewportResizeObserver(scope);
     this.applyViewport();
     this.renderCards(scope);
     this.renderEdges();
@@ -1990,6 +2141,466 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     });
     return button;
   }
+  updateSelectionStyleToolbox() {
+    var _a, _b;
+    if (!this.viewportEl || !this.renderScope) {
+      return;
+    }
+    const cards = this.selectedCards();
+    const edges = this.selectedEdges();
+    if (cards.length === 0 && edges.length === 0) {
+      this.unloadSelectionStyleToolbox();
+      return;
+    }
+    const signature = this.selectionStyleSignature(cards, edges);
+    if (signature === this.selectionStyleToolboxSignature && ((_a = this.selectionStyleToolboxEl) == null ? void 0 : _a.isConnected)) {
+      return;
+    }
+    if (this.isSelectionStyleEditing() && ((_b = this.selectionStyleToolboxEl) == null ? void 0 : _b.isConnected)) {
+      this.selectionStyleToolboxSignature = signature;
+      return;
+    }
+    this.unloadSelectionStyleToolbox();
+    this.selectionStyleToolboxSignature = signature;
+    const scope = this.renderScope.addChild(new import_obsidian7.Component());
+    this.selectionStyleToolboxScope = scope;
+    const toolbox = this.viewportEl.createDiv({ cls: "whiteboard-selection-style-toolbox" });
+    this.selectionStyleToolboxEl = toolbox;
+    scope.registerDomEvent(toolbox, "pointerdown", (event) => event.stopPropagation());
+    scope.registerDomEvent(toolbox, "contextmenu", (event) => event.stopPropagation());
+    this.renderSelectionStyleToolboxSection(scope, toolbox, cards, edges);
+  }
+  unloadSelectionStyleToolbox() {
+    var _a;
+    if (this.selectionStyleToolboxScope && this.renderScope) {
+      this.renderScope.removeChild(this.selectionStyleToolboxScope);
+    }
+    this.selectionStyleToolboxScope = null;
+    (_a = this.selectionStyleToolboxEl) == null ? void 0 : _a.remove();
+    this.selectionStyleToolboxEl = null;
+    this.selectionStyleToolboxSignature = "";
+    this.selectionStyleEditingElement = null;
+  }
+  beginSelectionStyleEdit(element) {
+    this.selectionStyleEditingElement = element;
+  }
+  endSelectionStyleEdit(element) {
+    if (this.selectionStyleEditingElement === element) {
+      this.selectionStyleEditingElement = null;
+    }
+    this.refreshSelectionStyleToolboxSignature();
+  }
+  isSelectionStyleEditing() {
+    var _a;
+    return Boolean((_a = this.selectionStyleEditingElement) == null ? void 0 : _a.isConnected);
+  }
+  refreshSelectionStyleToolboxSignature() {
+    const cards = this.selectedCards();
+    const edges = this.selectedEdges();
+    this.selectionStyleToolboxSignature = cards.length === 0 && edges.length === 0 ? "" : this.selectionStyleSignature(cards, edges);
+  }
+  selectionStyleSignature(cards, edges) {
+    return JSON.stringify({
+      cards: cards.map((card) => {
+        var _a, _b;
+        return {
+          id: card.id,
+          color: this.resolveCardColor(card),
+          fillColor: (_a = card.fillColor) != null ? _a : null,
+          strokeWidth: this.resolveCardStrokeWidth(card),
+          strokeColor: (_b = card.strokeColor) != null ? _b : null,
+          strokeStyle: this.resolveCardStrokeStyle(card)
+        };
+      }).sort((a, b) => a.id.localeCompare(b.id)),
+      edges: edges.map((edge) => {
+        var _a;
+        return {
+          id: edge.id,
+          color: (_a = edge.color) != null ? _a : null,
+          strokeWidth: this.resolveEdgeStrokeWidth(edge),
+          strokeStyle: this.resolveEdgeStrokeStyle(edge),
+          labelSize: this.resolveEdgeLabelSize(edge),
+          fromArrowhead: this.resolveEdgeArrowhead(edge, "from"),
+          toArrowhead: this.resolveEdgeArrowhead(edge, "to")
+        };
+      }).sort((a, b) => a.id.localeCompare(b.id))
+    });
+  }
+  selectionStyleTitle(cards, edges) {
+    const parts = [];
+    if (cards.length > 0) {
+      parts.push(cards.length === 1 ? "1 card" : `${cards.length} cards`);
+    }
+    if (edges.length > 0) {
+      parts.push(edges.length === 1 ? "1 edge" : `${edges.length} edges`);
+    }
+    return parts.length > 0 ? parts.join(", ") : "Style";
+  }
+  renderSelectionStyleToolboxSection(scope, parent, cards, edges) {
+    const section = parent.createDiv({ cls: "whiteboard-style-toolbox-section" });
+    section.createDiv({ cls: "whiteboard-style-toolbox-label", text: this.selectionStyleTitle(cards, edges) });
+    if (edges.length > 0) {
+      this.renderEdgeArrowGroup(scope, section, edges);
+    }
+    this.renderStyleColorEditor(scope, section, "Stroke", EDGE_COLOR_OPTIONS, this.commonSelectionStrokeColor(cards, edges), (color) => {
+      void this.setSelectedStrokeColor(color);
+    });
+    this.renderStrokeStyleGroup(scope, section, cards, edges);
+    this.renderStyleThicknessGroup(scope, section, "Stroke width", SHARED_STROKE_WIDTH_OPTIONS, this.commonSelectionStrokeWidth(cards, edges), (width) => {
+      void this.setSelectedStrokeWidth(width);
+    });
+    if (edges.length > 0) {
+      this.renderEdgeLabelSizeGroup(scope, section, edges);
+    }
+    if (cards.length > 0) {
+      this.renderFillColorEditor(scope, section, cards);
+    }
+  }
+  renderStyleThicknessGroup(scope, parent, label, values, activeValue, onSelect) {
+    const group = this.createStyleToolboxGroup(parent, label);
+    group.addClass("whiteboard-style-toolbox-stroke-width-group");
+    for (const value of values) {
+      const button = group.createEl("button", {
+        cls: "whiteboard-style-toolbox-button whiteboard-style-stroke-width-button",
+        attr: {
+          type: "button",
+          "aria-label": strokeWidthLabel(value)
+        }
+      });
+      button.style.setProperty("--whiteboard-style-stroke-width", `${value}px`);
+      button.createSpan({ cls: "whiteboard-style-stroke-width-sample" });
+      button.toggleClass("is-active", activeValue === value);
+      scope.registerDomEvent(button, "click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onSelect(value);
+      });
+    }
+  }
+  renderStrokeStyleGroup(scope, parent, cards, edges) {
+    const group = this.createStyleToolboxGroup(parent, "Stroke style");
+    group.addClass("whiteboard-style-toolbox-stroke-style-group");
+    const activeValue = this.commonSelectionStrokeType(cards, edges);
+    for (const option of STROKE_STYLE_OPTIONS) {
+      const button = group.createEl("button", {
+        cls: "whiteboard-style-toolbox-button whiteboard-style-stroke-style-button",
+        attr: {
+          type: "button",
+          "aria-label": option.label,
+          "data-stroke-style": option.value
+        }
+      });
+      button.toggleClass("is-active", activeValue === option.value);
+      button.createSpan({ cls: "whiteboard-style-stroke-style-sample" });
+      scope.registerDomEvent(button, "click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        void this.setSelectedStrokeType(option.value);
+      });
+    }
+  }
+  renderStyleColorEditor(scope, parent, label, options, activeValue, onSelect) {
+    const group = parent.createDiv({ cls: "whiteboard-style-toolbox-row whiteboard-style-toolbox-color-group" });
+    const header = group.createDiv({ cls: "whiteboard-color-editor-header" });
+    header.createDiv({ cls: "whiteboard-style-toolbox-row-label", text: label });
+    const current = header.createDiv({ cls: "whiteboard-color-editor-controls" });
+    const colorInput = current.createEl("input", {
+      cls: "whiteboard-color-editor-picker",
+      attr: {
+        type: "color",
+        value: colorEditorInputValue(group, activeValue, themeColorOption(options, "var(--interactive-accent)"), "#000000"),
+        "aria-label": `${label} color picker`
+      }
+    });
+    const textInput = current.createEl("input", {
+      cls: "whiteboard-color-editor-input",
+      attr: {
+        type: "text",
+        value: colorTextInputValue(group, activeValue, themeColorOption(options, "var(--interactive-accent)"), "#000000"),
+        placeholder: activeValue === void 0 ? "Mixed" : "Theme",
+        "aria-label": `${label} color value`
+      }
+    });
+    scope.registerDomEvent(colorInput, "input", () => {
+      this.beginSelectionStyleEdit(colorInput);
+      textInput.value = colorInput.value;
+      onSelect(colorInput.value);
+    });
+    scope.registerDomEvent(textInput, "input", () => {
+      this.beginSelectionStyleEdit(textInput);
+      const value = parsedColorTextInputValue(textInput.value);
+      if (value === null) {
+        onSelect(null);
+        return;
+      }
+      if (value !== void 0) {
+        colorInput.value = colorInputValue(value, "#000000");
+        onSelect(value);
+      }
+    });
+    this.registerSelectionStyleInputEditing(scope, colorInput);
+    this.registerSelectionStyleInputEditing(scope, textInput);
+    this.renderColorPresetSwatches(scope, group, options, activeValue, onSelect);
+  }
+  renderColorPresetSwatches(scope, parent, options, activeValue, onSelect) {
+    const presets = parent.createDiv({ cls: "whiteboard-style-color-presets" });
+    for (const option of options) {
+      const swatch = presets.createEl("button", {
+        cls: "whiteboard-style-color-swatch",
+        attr: {
+          type: "button",
+          "aria-label": option.label
+        }
+      });
+      swatch.toggleClass("is-active", activeValue !== void 0 && (activeValue === option.value || option.value === null && isThemeColorReference(activeValue)));
+      if (option.swatch) {
+        swatch.style.setProperty("--whiteboard-style-swatch", option.swatch);
+      } else {
+        swatch.addClass("is-default");
+      }
+      scope.registerDomEvent(swatch, "click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onSelect(option.value);
+      });
+    }
+  }
+  renderFillColorEditor(scope, parent, cards) {
+    const group = parent.createDiv({ cls: "whiteboard-style-toolbox-row whiteboard-style-toolbox-color-group" });
+    const activeValue = this.commonCardFillValue(cards);
+    const activePreset = this.commonCardFillPreset(cards);
+    const header = group.createDiv({ cls: "whiteboard-color-editor-header" });
+    header.createDiv({ cls: "whiteboard-style-toolbox-row-label", text: "Fill color" });
+    const current = header.createDiv({ cls: "whiteboard-color-editor-controls" });
+    const colorInput = current.createEl("input", {
+      cls: "whiteboard-color-editor-picker",
+      attr: {
+        type: "color",
+        value: colorEditorInputValue(group, activeValue, themeColorOption(CARD_COLOR_OPTIONS, "var(--background-primary)", "default"), "#ffffff"),
+        "aria-label": "Fill color picker"
+      }
+    });
+    const textInput = current.createEl("input", {
+      cls: "whiteboard-color-editor-input",
+      attr: {
+        type: "text",
+        value: colorTextInputValue(group, activeValue, themeColorOption(CARD_COLOR_OPTIONS, "var(--background-primary)", "default"), "#ffffff"),
+        placeholder: activeValue === void 0 ? "Mixed" : "Theme",
+        "aria-label": "Fill color value"
+      }
+    });
+    scope.registerDomEvent(colorInput, "input", () => {
+      this.beginSelectionStyleEdit(colorInput);
+      textInput.value = colorInput.value;
+      void this.setSelectedCardsFillColor(colorInput.value);
+    });
+    scope.registerDomEvent(textInput, "input", () => {
+      this.beginSelectionStyleEdit(textInput);
+      const value = parsedColorTextInputValue(textInput.value);
+      if (value === null) {
+        void this.setSelectedCardsFillColor(null);
+        return;
+      }
+      if (value !== void 0) {
+        colorInput.value = colorInputValue(value, "#ffffff");
+        void this.setSelectedCardsFillColor(value);
+      }
+    });
+    this.registerSelectionStyleInputEditing(scope, colorInput);
+    this.registerSelectionStyleInputEditing(scope, textInput);
+    const presets = group.createDiv({ cls: "whiteboard-style-color-presets" });
+    for (const option of CARD_COLOR_OPTIONS) {
+      const swatch = presets.createEl("button", {
+        cls: "whiteboard-style-color-swatch whiteboard-style-card-color-swatch",
+        attr: {
+          type: "button",
+          "aria-label": option.label,
+          "data-card-color": option.value
+        }
+      });
+      swatch.toggleClass("is-active", activePreset === option.value);
+      if (option.swatch) {
+        swatch.style.setProperty("--whiteboard-style-swatch", option.swatch);
+      } else {
+        swatch.addClass("is-default");
+      }
+      scope.registerDomEvent(swatch, "click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        void this.setSelectedCardColor(option.value);
+      });
+    }
+  }
+  registerSelectionStyleInputEditing(scope, input) {
+    scope.registerDomEvent(input, "pointerdown", () => this.beginSelectionStyleEdit(input));
+    scope.registerDomEvent(input, "focus", () => this.beginSelectionStyleEdit(input));
+    scope.registerDomEvent(input, "change", () => this.endSelectionStyleEdit(input));
+    scope.registerDomEvent(input, "blur", () => this.endSelectionStyleEdit(input));
+  }
+  renderEdgeLabelSizeGroup(scope, parent, edges) {
+    const group = this.createStyleToolboxGroup(parent, "Font size");
+    const activeValue = this.commonEdgeLabelSize(edges);
+    for (const option of EDGE_LABEL_SIZE_OPTIONS) {
+      const button = group.createEl("button", {
+        cls: "whiteboard-style-toolbox-button",
+        text: option.label,
+        attr: {
+          type: "button",
+          "aria-label": option.label
+        }
+      });
+      button.toggleClass("is-active", activeValue === option.value);
+      scope.registerDomEvent(button, "click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        void this.setSelectedEdgesLabelSize(option.value);
+      });
+    }
+  }
+  renderEdgeArrowGroup(scope, parent, edges) {
+    const group = this.createStyleToolboxGroup(parent, "Arrowheads");
+    group.addClass("whiteboard-style-arrowhead-group");
+    this.renderSelectionArrowheadPicker(scope, group, edges, "from");
+    this.renderSelectionArrowheadPicker(scope, group, edges, "to");
+  }
+  renderSelectionArrowheadPicker(scope, parent, edges, endpoint) {
+    const activeValue = this.commonEdgeArrowhead(edges, endpoint);
+    this.renderArrowheadPicker(parent, endpoint, activeValue, {
+      buttonClass: "whiteboard-style-toolbox-button whiteboard-style-arrowhead-button",
+      onSelect: (arrowhead) => {
+        void this.setSelectedEdgesArrowhead(endpoint, arrowhead);
+      },
+      registerEvent: (element, type, listener) => {
+        scope.registerDomEvent(element, type, listener);
+      }
+    });
+  }
+  renderArrowheadPicker(parent, endpoint, activeValue, options) {
+    const picker = parent.createDiv({ cls: "whiteboard-arrowhead-picker" });
+    const button = picker.createEl("button", {
+      cls: options.buttonClass,
+      attr: {
+        type: "button",
+        "aria-haspopup": "true",
+        "aria-label": endpoint === "from" ? "Start arrowhead" : "End arrowhead"
+      }
+    });
+    button.toggleClass("is-active", activeValue !== null && activeValue !== "none");
+    button.toggleClass("is-mixed", activeValue === null);
+    this.renderArrowheadSample(button, endpoint, activeValue != null ? activeValue : "arrow");
+    const popover = picker.createDiv({ cls: "whiteboard-arrowhead-popover" });
+    for (const option of EDGE_ARROWHEAD_OPTIONS) {
+      const optionButton = popover.createEl("button", {
+        cls: "whiteboard-arrowhead-option",
+        attr: {
+          type: "button",
+          "aria-label": option.label
+        }
+      });
+      optionButton.toggleClass("is-active", activeValue === option.value);
+      this.renderArrowheadSample(optionButton, endpoint, option.value);
+      let selectedOnPointerDown = false;
+      const selectOption = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        picker.removeClass("is-open");
+        this.closeArrowheadPickers();
+        options.onSelect(option.value);
+      };
+      options.registerEvent(optionButton, "pointerdown", (event) => {
+        selectedOnPointerDown = true;
+        selectOption(event);
+      });
+      options.registerEvent(optionButton, "click", (event) => {
+        if (selectedOnPointerDown) {
+          selectedOnPointerDown = false;
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        selectOption(event);
+      });
+    }
+    options.registerEvent(button, "click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const shouldOpen = !picker.classList.contains("is-open");
+      this.closeArrowheadPickers(picker);
+      picker.toggleClass("is-open", shouldOpen);
+    });
+    options.registerEvent(picker, "pointerdown", (event) => {
+      event.stopPropagation();
+    });
+    options.registerEvent(picker, "contextmenu", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+  }
+  renderArrowheadSample(parent, endpoint, arrowhead) {
+    const sample = parent.createSpan({
+      cls: "whiteboard-arrowhead-sample",
+      attr: {
+        "data-arrowhead": arrowhead,
+        "data-endpoint": endpoint
+      }
+    });
+    const svg = createSvgElement(sample, "svg");
+    svg.setAttr("viewBox", "0 0 24 16");
+    svg.setAttr("aria-hidden", "true");
+    sample.appendChild(svg);
+    const geometry = endpoint === "from" ? { lineStart: 20, lineEnd: 8, headTip: 4, headBack: 10, xMark: 5 } : { lineStart: 4, lineEnd: 16, headTip: 20, headBack: 14, xMark: 19 };
+    const line = createSvgElement(sample, "line");
+    line.setAttr("x1", String(geometry.lineStart));
+    line.setAttr("y1", "8");
+    line.setAttr("x2", String(geometry.lineEnd));
+    line.setAttr("y2", "8");
+    line.addClass("whiteboard-arrowhead-sample-line");
+    svg.appendChild(line);
+    if (arrowhead === "none") {
+      const slashA = createSvgElement(sample, "line");
+      slashA.setAttr("x1", String(geometry.xMark - 3));
+      slashA.setAttr("y1", "5");
+      slashA.setAttr("x2", String(geometry.xMark + 3));
+      slashA.setAttr("y2", "11");
+      slashA.addClass("whiteboard-arrowhead-sample-mark");
+      svg.appendChild(slashA);
+      const slashB = createSvgElement(sample, "line");
+      slashB.setAttr("x1", String(geometry.xMark - 3));
+      slashB.setAttr("y1", "11");
+      slashB.setAttr("x2", String(geometry.xMark + 3));
+      slashB.setAttr("y2", "5");
+      slashB.addClass("whiteboard-arrowhead-sample-mark");
+      svg.appendChild(slashB);
+      return;
+    }
+    if (arrowhead === "arrow") {
+      const arrow = createSvgElement(sample, "polyline");
+      arrow.setAttr("points", `${geometry.headBack},4 ${geometry.headTip},8 ${geometry.headBack},12`);
+      arrow.addClass("whiteboard-arrowhead-sample-outline");
+      svg.appendChild(arrow);
+      return;
+    }
+    const triangle = createSvgElement(sample, "polygon");
+    triangle.setAttr("points", `${geometry.headTip},8 ${geometry.headBack},3 ${geometry.headBack},13`);
+    triangle.addClass(
+      arrowhead === "triangle-outline" ? "whiteboard-arrowhead-sample-triangle-outline" : "whiteboard-arrowhead-sample-triangle-fill"
+    );
+    svg.appendChild(triangle);
+  }
+  createStyleToolboxGroup(parent, label) {
+    const row = parent.createDiv({ cls: "whiteboard-style-toolbox-row" });
+    row.createDiv({ cls: "whiteboard-style-toolbox-row-label", text: label });
+    const controls = row.createDiv({ cls: "whiteboard-style-toolbox-group" });
+    return controls;
+  }
+  closeArrowheadPickers(except) {
+    var _a;
+    (_a = this.rootEl) == null ? void 0 : _a.querySelectorAll(".whiteboard-arrowhead-picker.is-open").forEach((picker) => {
+      if (picker !== except) {
+        picker.removeClass("is-open");
+      }
+    });
+  }
   toggleCanvasSettingsPanel(scope, root) {
     var _a;
     if (this.canvasSettingsPanelEl) {
@@ -2005,144 +2616,150 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     (_a = this.canvasSettingsButtonEl) == null ? void 0 : _a.addClass("is-active");
     scope.registerDomEvent(panel, "pointerdown", (event) => event.stopPropagation());
     scope.registerDomEvent(panel, "contextmenu", (event) => event.stopPropagation());
-    this.renderCanvasSettingsPanel(scope, panel);
+    this.renderCanvasSettingsPanel(panel);
   }
   closeCanvasSettingsPanel() {
-    var _a, _b;
-    (_a = this.canvasSettingsPanelEl) == null ? void 0 : _a.remove();
+    var _a, _b, _c;
+    (_a = this.canvasSettingsContentScope) == null ? void 0 : _a.unload();
+    this.canvasSettingsContentScope = null;
+    (_b = this.canvasSettingsPanelEl) == null ? void 0 : _b.remove();
     this.canvasSettingsPanelEl = null;
-    (_b = this.canvasSettingsButtonEl) == null ? void 0 : _b.removeClass("is-active");
+    (_c = this.canvasSettingsButtonEl) == null ? void 0 : _c.removeClass("is-active");
   }
-  renderCanvasSettingsPanel(scope, panel) {
+  renderCanvasSettingsPanel(panel) {
+    var _a;
     if (!this.model) {
       return;
     }
+    (_a = this.canvasSettingsContentScope) == null ? void 0 : _a.unload();
+    const scope = new import_obsidian7.Component();
+    this.canvasSettingsContentScope = scope;
+    scope.load();
     panel.empty();
+    const rerender = () => this.renderCanvasSettingsPanel(panel);
+    const gridStyle = this.currentCanvasGridUiStyle();
     const header = panel.createDiv({ cls: "whiteboard-canvas-settings-header" });
     header.createDiv({ cls: "whiteboard-canvas-settings-title", text: "Canvas settings" });
-    const resetButton = header.createEl("button", {
-      cls: "whiteboard-canvas-settings-reset",
-      attr: {
-        type: "button",
-        "aria-label": "Reset canvas settings"
-      }
-    });
-    (0, import_obsidian7.setIcon)(resetButton, "rotate-ccw");
-    resetButton.createSpan({ text: "Reset" });
-    scope.registerDomEvent(resetButton, "click", () => {
-      this.resetCanvasSettings();
-      this.renderCanvasSettingsPanel(scope, panel);
-    });
-    panel.createDiv({ cls: "whiteboard-canvas-settings-section", text: "Grid" });
-    this.addCanvasToggleControl(scope, panel, "Show grid", this.model.settings.gridShow, (value) => {
-      this.updateCanvasSettings((settings) => {
-        settings.gridShow = value;
-      });
-    });
-    this.addCanvasSelectControl(
-      scope,
-      panel,
-      "Grid style",
-      this.model.settings.gridStyle,
-      [
-        { label: "Lines", value: "lines" },
-        { label: "Dots", value: "dots" }
-      ],
-      (value) => {
-        this.updateCanvasSettings((settings) => {
-          settings.gridStyle = value;
-        });
-      }
-    );
-    this.addCanvasNumberControl(scope, panel, "Grid spacing", this.model.settings.gridSize, { min: 4, max: 256, step: 1, unit: "px", integer: true }, (value) => {
-      this.updateCanvasSettings((settings) => {
-        settings.gridSize = Math.round(value);
-      });
-    });
-    this.addCanvasNumberControl(scope, panel, "Major grid interval", this.model.settings.gridMajorEvery, { min: 2, max: 20, step: 1, unit: "cells", integer: true }, (value) => {
-      this.updateCanvasSettings((settings) => {
-        settings.gridMajorEvery = Math.round(value);
-      });
-    });
-    this.addCanvasNumberControl(scope, panel, "Minor line width", this.model.settings.gridMinorLineWidth, { min: 0.5, max: 4, step: 0.5, unit: "px" }, (value) => {
-      this.updateCanvasSettings((settings) => {
-        settings.gridMinorLineWidth = value;
-      });
-    });
-    this.addCanvasNumberControl(scope, panel, "Major line width", this.model.settings.gridMajorLineWidth, { min: 0.5, max: 6, step: 0.5, unit: "px" }, (value) => {
-      this.updateCanvasSettings((settings) => {
-        settings.gridMajorLineWidth = value;
-      });
-    });
-    this.addCanvasNumberControl(
-      scope,
-      panel,
-      "Hide minor grid below",
-      this.model.settings.gridMinorMinZoom,
-      { min: 0, max: 2, step: 0.05, unit: "zoom" },
-      (value) => {
-        this.updateCanvasSettings((settings) => {
-          settings.gridMinorMinZoom = value;
-        });
-      }
-    );
-    panel.createDiv({ cls: "whiteboard-canvas-settings-section", text: "Colors" });
-    this.addCanvasColorControl(scope, panel, "Canvas color", this.model.settings.canvasColor, "#ffffff", "Theme default", (value) => {
+    this.addCanvasColorControl(scope, panel, "Canvas color", this.model.settings.canvasColor, "#ffffff", "Theme default", CANVAS_COLOR_OPTIONS, (value) => {
       this.updateCanvasSettings((settings) => {
         settings.canvasColor = value;
       });
     });
-    this.addCanvasColorControl(scope, panel, "Grid color", this.model.settings.gridColor, DEFAULT_GRID_COLOR, "#808080", (value) => {
-      this.updateCanvasSettings((settings) => {
-        settings.gridColor = value || DEFAULT_GRID_COLOR;
+    this.addCanvasChoiceControl(
+      scope,
+      panel,
+      "Grid style",
+      CANVAS_GRID_STYLE_OPTIONS,
+      (value) => value === gridStyle,
+      (value) => {
+        this.updateCanvasSettings((settings) => {
+          settings.gridShow = value !== "none";
+          if (value === "grid") {
+            settings.gridStyle = "lines";
+          }
+          if (value === "dot") {
+            settings.gridStyle = "dots";
+          }
+        });
+        rerender();
+      }
+    );
+    if (gridStyle !== "none") {
+      this.addCanvasColorControl(scope, panel, "Grid color", this.model.settings.gridColor, DEFAULT_GRID_COLOR, "#808080", CANVAS_GRID_COLOR_OPTIONS, (value) => {
+        this.updateCanvasSettings((settings) => {
+          settings.gridColor = value || DEFAULT_GRID_COLOR;
+        });
       });
-    });
-  }
-  resetCanvasSettings() {
-    this.updateCanvasSettings((settings) => {
-      settings.gridShow = DEFAULT_SETTINGS.showGrid;
-      settings.gridSize = DEFAULT_SETTINGS.gridSize;
-      settings.gridMajorEvery = DEFAULT_SETTINGS.gridMajorEvery;
-      settings.gridMinorLineWidth = DEFAULT_SETTINGS.gridMinorLineWidth;
-      settings.gridMajorLineWidth = DEFAULT_SETTINGS.gridMajorLineWidth;
-      settings.gridStyle = DEFAULT_SETTINGS.gridStyle;
-      settings.gridMinorMinZoom = DEFAULT_SETTINGS.gridMinorMinZoom;
-      settings.canvasColor = DEFAULT_SETTINGS.canvasColor;
-      settings.gridColor = DEFAULT_SETTINGS.gridColor;
-    });
-  }
-  addCanvasToggleControl(scope, parent, label, value, onChange) {
-    const row = parent.createDiv({ cls: "whiteboard-canvas-settings-row" });
-    row.createDiv({ cls: "whiteboard-canvas-settings-label", text: label });
-    const input = row.createEl("input", {
-      cls: "whiteboard-canvas-settings-toggle",
-      attr: {
-        type: "checkbox",
-        "aria-label": label
-      }
-    });
-    input.checked = value;
-    scope.registerDomEvent(input, "change", () => {
-      onChange(input.checked);
-    });
-  }
-  addCanvasSelectControl(scope, parent, label, value, options, onChange) {
-    const row = parent.createDiv({ cls: "whiteboard-canvas-settings-row" });
-    row.createDiv({ cls: "whiteboard-canvas-settings-label", text: label });
-    const select = row.createEl("select", {
-      cls: "whiteboard-canvas-settings-select",
-      attr: {
-        "aria-label": label
-      }
-    });
-    for (const option of options) {
-      const optionEl = select.createEl("option", { text: option.label });
-      optionEl.value = option.value;
+      this.renderCanvasGridControls(scope, panel, gridStyle, rerender);
     }
-    select.value = value;
-    scope.registerDomEvent(select, "change", () => {
-      onChange(select.value);
-    });
+  }
+  renderCanvasGridControls(scope, panel, gridStyle, rerender) {
+    if (!this.model) {
+      return;
+    }
+    const settings = this.model.settings;
+    const isDot = gridStyle === "dot";
+    const sizeOptions = isDot ? CANVAS_DOT_SIZE_OPTIONS : CANVAS_GRID_SIZE_OPTIONS;
+    const weightOptions = isDot ? CANVAS_DOT_WEIGHT_OPTIONS : CANVAS_GRID_LINE_WEIGHT_OPTIONS;
+    this.addCanvasChoiceControl(
+      scope,
+      panel,
+      isDot ? "Dot spacing" : "Cell size",
+      sizeOptions,
+      (value) => value === settings.gridSize,
+      (value) => {
+        this.updateCanvasSettings((nextSettings) => {
+          nextSettings.gridSize = value;
+        });
+        rerender();
+      }
+    );
+    this.addCanvasChoiceControl(
+      scope,
+      panel,
+      "Major interval",
+      CANVAS_GRID_MAJOR_OPTIONS,
+      (value) => value === settings.gridMajorEvery,
+      (value) => {
+        this.updateCanvasSettings((nextSettings) => {
+          nextSettings.gridMajorEvery = value;
+        });
+        rerender();
+      }
+    );
+    this.addCanvasChoiceControl(
+      scope,
+      panel,
+      isDot ? "Dot size" : "Line weight",
+      weightOptions.map((option) => ({ label: option.label, value: option })),
+      (option) => gridWeightMatches(settings, option),
+      (option) => {
+        this.updateCanvasSettings((nextSettings) => {
+          nextSettings.gridMinorLineWidth = option.minorLineWidth;
+          nextSettings.gridMajorLineWidth = option.majorLineWidth;
+        });
+        rerender();
+      }
+    );
+    this.addCanvasChoiceControl(
+      scope,
+      panel,
+      isDot ? "Show fine dots above" : "Show fine grid above",
+      CANVAS_FINE_GRID_VISIBILITY_OPTIONS,
+      (value) => canvasNumbersEqual(value, settings.gridMinorMinZoom),
+      (value) => {
+        this.updateCanvasSettings((nextSettings) => {
+          nextSettings.gridMinorMinZoom = value;
+        });
+        rerender();
+      }
+    );
+  }
+  currentCanvasGridUiStyle() {
+    var _a;
+    if (!((_a = this.model) == null ? void 0 : _a.settings.gridShow)) {
+      return "none";
+    }
+    return this.model.settings.gridStyle === "dots" ? "dot" : "grid";
+  }
+  addCanvasChoiceControl(scope, parent, label, options, isSelected, onChange) {
+    const row = parent.createDiv({ cls: "whiteboard-canvas-settings-row whiteboard-canvas-settings-choice-row" });
+    row.createDiv({ cls: "whiteboard-canvas-settings-label", text: label });
+    const controls = row.createDiv({ cls: "whiteboard-canvas-settings-choice-group" });
+    for (const option of options) {
+      const button = controls.createEl("button", {
+        cls: "whiteboard-canvas-settings-choice",
+        attr: {
+          type: "button",
+          "aria-label": option.label
+        }
+      });
+      button.toggleClass("is-active", isSelected(option.value));
+      button.createSpan({ cls: "whiteboard-canvas-settings-choice-label", text: option.label });
+      scope.registerDomEvent(button, "click", () => {
+        onChange(option.value);
+      });
+    }
   }
   addCanvasNumberControl(scope, parent, label, value, options, onChange) {
     const row = parent.createDiv({ cls: "whiteboard-canvas-settings-row" });
@@ -2176,35 +2793,90 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       onChange(nextValue);
     });
   }
-  addCanvasColorControl(scope, parent, label, value, fallbackColor, placeholder, onChange) {
-    const row = parent.createDiv({ cls: "whiteboard-canvas-settings-row whiteboard-canvas-settings-color-row" });
-    row.createDiv({ cls: "whiteboard-canvas-settings-label", text: label });
-    const controls = row.createDiv({ cls: "whiteboard-canvas-settings-color-controls" });
+  addCanvasColorControl(scope, parent, label, value, fallbackColor, placeholder, options, onChange) {
+    const group = parent.createDiv({ cls: "whiteboard-canvas-settings-color-block whiteboard-style-toolbox-color-group" });
+    const header = group.createDiv({ cls: "whiteboard-color-editor-header" });
+    header.createDiv({ cls: "whiteboard-canvas-settings-label", text: label });
+    const controls = header.createDiv({ cls: "whiteboard-color-editor-controls" });
+    const themeColor = placeholder === "Theme default" ? "var(--background-primary)" : fallbackColor;
+    let activeValue = value;
+    let updateSwatches = (_nextValue) => {
+    };
+    const syncColorInputs = (nextValue) => {
+      activeValue = nextValue;
+      colorInput.value = colorEditorInputValue(group, activeValue, themeColor, fallbackColor);
+      textInput.value = colorTextInputValue(group, activeValue, themeColor, fallbackColor);
+      updateSwatches(activeValue);
+    };
     const colorInput = controls.createEl("input", {
-      cls: "whiteboard-canvas-settings-color",
+      cls: "whiteboard-color-editor-picker",
       attr: {
         type: "color",
-        value: colorInputValue(value, fallbackColor),
+        value: colorEditorInputValue(group, activeValue, themeColor, fallbackColor),
         "aria-label": `${label} picker`
       }
     });
     const textInput = controls.createEl("input", {
-      cls: "whiteboard-canvas-settings-text",
+      cls: "whiteboard-color-editor-input",
       attr: {
         type: "text",
         placeholder,
-        value,
+        value: colorTextInputValue(group, activeValue, themeColor, fallbackColor),
         "aria-label": label
       }
     });
     scope.registerDomEvent(colorInput, "input", () => {
+      activeValue = colorInput.value;
       textInput.value = colorInput.value;
-      onChange(colorInput.value);
+      updateSwatches(activeValue);
+      onChange(activeValue);
     });
     scope.registerDomEvent(textInput, "input", () => {
-      colorInput.value = colorInputValue(textInput.value, fallbackColor);
-      onChange(textInput.value.trim());
+      const nextValue = parsedColorTextInputValue(textInput.value);
+      if (nextValue === void 0) {
+        return;
+      }
+      const nextActiveValue = nextValue != null ? nextValue : "";
+      activeValue = nextActiveValue;
+      colorInput.value = colorEditorInputValue(group, activeValue, themeColor, fallbackColor);
+      updateSwatches(activeValue);
+      onChange(activeValue);
     });
+    updateSwatches = this.renderCanvasColorPresetSwatches(scope, group, options, activeValue, (nextValue) => {
+      syncColorInputs(nextValue);
+      onChange(nextValue);
+    });
+  }
+  renderCanvasColorPresetSwatches(scope, parent, options, activeValue, onSelect) {
+    const presets = parent.createDiv({ cls: "whiteboard-style-color-presets" });
+    const swatches = [];
+    for (const option of options) {
+      const swatch = presets.createEl("button", {
+        cls: "whiteboard-style-color-swatch",
+        attr: {
+          type: "button",
+          "aria-label": option.label
+        }
+      });
+      swatch.toggleClass("is-active", colorPresetIsActive(activeValue, option.value));
+      if (option.swatch) {
+        swatch.style.setProperty("--whiteboard-style-swatch", option.swatch);
+      } else {
+        swatch.addClass("is-default");
+      }
+      swatches.push({ option, swatch });
+      scope.registerDomEvent(swatch, "click", (event) => {
+        var _a;
+        event.preventDefault();
+        event.stopPropagation();
+        onSelect((_a = option.value) != null ? _a : "");
+      });
+    }
+    return (nextActiveValue) => {
+      for (const { option, swatch } of swatches) {
+        swatch.toggleClass("is-active", colorPresetIsActive(nextActiveValue, option.value));
+      }
+    };
   }
   updateCanvasSettings(mutator) {
     if (!this.model) {
@@ -2318,7 +2990,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     const fileName2 = row.createSpan({
       cls: "whiteboard-card-file-name",
       text: this.renamingCardId === card.id ? "" : card.path ? basename(card.path) : (_a = card.title) != null ? _a : "Card",
-      attr: { title: card.type === "note" ? "Rename file" : "Backing file" }
+      attr: { "aria-label": card.type === "note" ? "Rename file" : "Backing file" }
     });
     if (card.path && card.type === "note") {
       if (this.renamingCardId === card.id) {
@@ -2379,7 +3051,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     for (const handle of ["n", "ne", "e", "se", "s", "sw", "w", "nw"]) {
       const resizeHandle = cardEl.createDiv({
         cls: `whiteboard-resize-handle whiteboard-resize-handle-${handle}`,
-        attr: { title: "Resize card", "data-resize-handle": handle }
+        attr: { "aria-label": "Resize", "data-resize-handle": handle }
       });
       scope.registerDomEvent(resizeHandle, "pointerdown", (event) => {
         event.stopPropagation();
@@ -2604,8 +3276,28 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     scope.registerDomEvent(this.rootEl.ownerDocument, "keydown", (event) => this.handleKeyDown(event));
     scope.registerDomEvent(this.rootEl.ownerDocument, "keyup", (event) => this.handleKeyUp(event));
   }
+  registerViewportResizeObserver(scope) {
+    if (!this.viewportEl) {
+      return;
+    }
+    const win = this.viewportEl.ownerDocument.defaultView;
+    if (!win || !win.ResizeObserver) {
+      return;
+    }
+    const observer = new win.ResizeObserver(() => {
+      this.requestViewportResizeFrame();
+    });
+    observer.observe(this.viewportEl);
+    scope.register(() => {
+      observer.disconnect();
+      this.cancelViewportResizeFrame();
+    });
+  }
   handleDocumentPointerDown(event) {
     const target = event.target instanceof HTMLElement ? event.target : null;
+    if (!(target == null ? void 0 : target.closest(".whiteboard-arrowhead-picker"))) {
+      this.closeArrowheadPickers();
+    }
     if ((target == null ? void 0 : target.closest(".whiteboard-canvas-settings-panel")) || (target == null ? void 0 : target.closest('[data-whiteboard-action="canvas-settings"]'))) {
       return;
     }
@@ -2613,6 +3305,9 @@ var WhiteboardView = class extends import_obsidian7.FileView {
   }
   handleDocumentContextMenu(event) {
     const target = event.target instanceof HTMLElement ? event.target : null;
+    if (!(target == null ? void 0 : target.closest(".whiteboard-arrowhead-picker"))) {
+      this.closeArrowheadPickers();
+    }
     this.closeActiveMenu();
     if ((target == null ? void 0 : target.closest(".whiteboard-canvas-settings-panel")) || (target == null ? void 0 : target.closest('[data-whiteboard-action="canvas-settings"]'))) {
       return;
@@ -2883,8 +3578,9 @@ var WhiteboardView = class extends import_obsidian7.FileView {
         startClientY: event.clientY,
         currentClientX: event.clientX,
         currentClientY: event.clientY,
-        addToSelection: event.shiftKey,
-        initialSelection: this.selectedCardIdsArray(),
+        addToSelection: event.shiftKey || this.isToggleSelectionEvent(event),
+        initialCardSelection: this.selectedCardIdsArray(),
+        initialEdgeSelection: this.selectedEdgeIdsArray(),
         moved: false
       };
     }
@@ -3040,8 +3736,12 @@ var WhiteboardView = class extends import_obsidian7.FileView {
         return;
       }
       this.updateSelectionBox(this.dragState);
-      const selectedIds = this.cardIdsInSelection(this.dragState);
-      this.setSelectedCardIds(this.dragState.addToSelection ? [...this.dragState.initialSelection, ...selectedIds] : selectedIds);
+      const selectedCardIds = this.cardIdsInSelection(this.dragState);
+      const selectedEdgeIds = this.edgeIdsInSelection(this.dragState);
+      this.setSelectedElementIds(
+        this.dragState.addToSelection ? [...this.dragState.initialCardSelection, ...selectedCardIds] : selectedCardIds,
+        this.dragState.addToSelection ? [...this.dragState.initialEdgeSelection, ...selectedEdgeIds] : selectedEdgeIds
+      );
       this.applySelectionClasses();
       return;
     }
@@ -3147,8 +3847,12 @@ var WhiteboardView = class extends import_obsidian7.FileView {
         }
         return;
       }
-      const selectedIds = this.cardIdsInSelection(dragState);
-      this.setSelectedCardIds(dragState.addToSelection ? [...dragState.initialSelection, ...selectedIds] : selectedIds);
+      const selectedCardIds = this.cardIdsInSelection(dragState);
+      const selectedEdgeIds = this.edgeIdsInSelection(dragState);
+      this.setSelectedElementIds(
+        dragState.addToSelection ? [...dragState.initialCardSelection, ...selectedCardIds] : selectedCardIds,
+        dragState.addToSelection ? [...dragState.initialEdgeSelection, ...selectedEdgeIds] : selectedEdgeIds
+      );
       this.applySelectionClasses();
       return;
     }
@@ -3214,14 +3918,9 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       void this.deselectAll();
       return;
     }
-    if ((event.key === "Backspace" || event.key === "Delete") && this.selectedEdgeId) {
+    if ((event.key === "Backspace" || event.key === "Delete") && (this.selectedEdgeIds.size > 0 || this.selectedCardIds.size > 0)) {
       event.preventDefault();
-      void this.deleteEdge(this.selectedEdgeId);
-      return;
-    }
-    if ((event.key === "Backspace" || event.key === "Delete") && this.selectedCardIds.size > 0) {
-      event.preventDefault();
-      void this.deleteSelectedCard();
+      void this.deleteSelectedElements();
       return;
     }
     if (this.selectedCardIds.size > 0 && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
@@ -3473,23 +4172,48 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     (_a = this.edgeOverlayEl) == null ? void 0 : _a.empty();
     (_b = this.edgeToolboxLayerEl) == null ? void 0 : _b.empty();
     const defs = createSvgElement(this.contentEl, "defs");
-    const marker = createSvgElement(this.contentEl, "marker");
-    marker.setAttr("id", this.edgeMarkerId);
-    marker.setAttr("markerWidth", "10");
-    marker.setAttr("markerHeight", "10");
-    marker.setAttr("refX", "9");
-    marker.setAttr("refY", "3");
-    marker.setAttr("orient", "auto-start-reverse");
-    marker.setAttr("markerUnits", "strokeWidth");
-    const arrowPath = createSvgElement(this.contentEl, "path");
-    arrowPath.setAttr("d", "M0,0 L0,6 L9,3 z");
-    arrowPath.addClass("whiteboard-edge-arrow");
-    marker.appendChild(arrowPath);
-    defs.appendChild(marker);
+    this.renderEdgeMarkerDefs(defs);
     this.edgeSvgEl.appendChild(defs);
     for (const edge of this.renderedEdges()) {
       this.drawEdge(edge, defs);
     }
+  }
+  renderEdgeMarkerDefs(defs) {
+    this.renderEdgeMarkerDef(defs, "arrow");
+    this.renderEdgeMarkerDef(defs, "triangle");
+    this.renderEdgeMarkerDef(defs, "triangle-outline");
+  }
+  renderEdgeMarkerDef(defs, arrowhead) {
+    const marker = createSvgElement(this.contentEl, "marker");
+    marker.setAttr("id", this.edgeMarkerId(arrowhead));
+    marker.setAttr("markerWidth", "10");
+    marker.setAttr("markerHeight", "10");
+    marker.setAttr("viewBox", "0 0 10 10");
+    marker.setAttr("orient", "auto-start-reverse");
+    marker.setAttr("markerUnits", "strokeWidth");
+    if (arrowhead === "arrow") {
+      marker.setAttr("refX", "8");
+      marker.setAttr("refY", "5");
+      const arrowPath = createSvgElement(this.contentEl, "path");
+      arrowPath.setAttr("d", "M2,1.5 L8,5 L2,8.5");
+      arrowPath.addClass("whiteboard-edge-arrowhead-stroke");
+      marker.appendChild(arrowPath);
+    } else if (arrowhead === "triangle") {
+      marker.setAttr("refX", "9");
+      marker.setAttr("refY", "5");
+      const arrowPath = createSvgElement(this.contentEl, "path");
+      arrowPath.setAttr("d", "M1,1 L9,5 L1,9 z");
+      arrowPath.addClass("whiteboard-edge-arrowhead-fill");
+      marker.appendChild(arrowPath);
+    } else {
+      marker.setAttr("refX", "9");
+      marker.setAttr("refY", "5");
+      const arrowPath = createSvgElement(this.contentEl, "path");
+      arrowPath.setAttr("d", "M1,1 L9,5 L1,9 z");
+      arrowPath.addClass("whiteboard-edge-arrowhead-outline");
+      marker.appendChild(arrowPath);
+    }
+    defs.appendChild(marker);
   }
   renderedEdges() {
     if (!this.model) {
@@ -3502,9 +4226,12 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       label: edge.label,
       fromSide: edge.fromSide,
       toSide: edge.toSide,
-      fromArrow: edge.fromArrow,
-      toArrow: edge.toArrow,
-      color: edge.color
+      fromArrowhead: edge.fromArrowhead,
+      toArrowhead: edge.toArrowhead,
+      color: edge.color,
+      strokeWidth: edge.strokeWidth,
+      labelSize: edge.labelSize,
+      style: edge.style
     }));
     if (!this.model.settings.mentionEdges) {
       return explicit;
@@ -3568,22 +4295,22 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     const toSide = this.resolveConnectionSide(to, fromCenter, edge.toSide);
     const start = this.cardSidePoint(from, fromSide);
     const end = this.cardSidePoint(to, toSide);
-    const isSelected = !edge.mention && edge.id === this.selectedEdgeId;
+    const isSelected = !edge.mention && Boolean(edge.id && this.selectedEdgeIds.has(edge.id));
     const geometry = this.connectionGeometry(start, end, fromSide, toSide);
     const pathData = geometry.path;
-    const maskId = edge.id && !edge.mention && (((_a = edge.label) == null ? void 0 : _a.trim()) || edge.id === this.editingEdgeLabelId) ? this.renderEdgeLabelMask(defs, edge.id, (_b = edge.label) != null ? _b : "", geometry.midpoint) : null;
+    const edgeStrokeWidth = this.resolveEdgeStrokeWidth(edge);
+    const edgeLabelSize = this.resolveEdgeLabelSize(edge);
+    const edgeStrokeStyle = this.resolveEdgeStrokeStyle(edge);
+    const fromArrowhead = this.resolveEdgeArrowhead(edge, "from");
+    const toArrowhead = this.resolveEdgeArrowhead(edge, "to");
+    const maskId = edge.id && !edge.mention && (((_a = edge.label) == null ? void 0 : _a.trim()) || edge.id === this.editingEdgeLabelId) ? this.renderEdgeLabelMask(defs, edge.id, (_b = edge.label) != null ? _b : "", geometry.midpoint, edgeLabelSize) : null;
     if (edge.id && !edge.mention) {
       const hitPath = createSvgElement(this.contentEl, "path");
       hitPath.addClass("whiteboard-edge-hit");
       hitPath.setAttr("d", pathData);
       hitPath.setAttr("data-edge-id", edge.id);
       hitPath.addEventListener("pointerdown", (event) => {
-        if (event.button !== 0) {
-          return;
-        }
-        event.preventDefault();
-        event.stopPropagation();
-        void this.selectEdge(edge.id);
+        this.handleEdgePointerDown(event, edge.id);
       });
       hitPath.addEventListener("dblclick", (event) => {
         event.preventDefault();
@@ -3601,31 +4328,34 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     path.addClass(edge.mention ? "whiteboard-edge whiteboard-edge-mention" : "whiteboard-edge");
     path.toggleClass("is-selected", isSelected);
     path.setAttr("d", pathData);
+    if (!edge.mention) {
+      path.style.setProperty("--whiteboard-edge-stroke-width", `${edgeStrokeWidth}px`);
+      this.applyEdgeStrokeStyle(path, edgeStrokeStyle, edgeStrokeWidth);
+    }
     if (maskId) {
       path.setAttr("mask", `url(#${maskId})`);
     }
     if (!edge.mention && edge.color) {
       path.style.stroke = edge.color;
     }
-    if (!edge.mention && edge.fromArrow) {
-      path.setAttr("marker-start", `url(#${this.edgeMarkerId})`);
+    if (!edge.mention && fromArrowhead !== "none") {
+      path.setAttr("marker-start", `url(#${this.edgeMarkerId(fromArrowhead)})`);
     }
-    if (!edge.mention && edge.toArrow) {
-      path.setAttr("marker-end", `url(#${this.edgeMarkerId})`);
+    if (!edge.mention && toArrowhead !== "none") {
+      path.setAttr("marker-end", `url(#${this.edgeMarkerId(toArrowhead)})`);
     }
     this.edgeSvgEl.appendChild(path);
     if (edge.id && !edge.mention) {
-      this.renderEdgeLabelControl(edge.id, edge.label, geometry.midpoint, edge.color);
+      this.renderEdgeLabelControl(edge.id, edge.label, geometry.midpoint, edge.color, edgeLabelSize);
       if (isSelected) {
-        this.renderEdgeEndpointControl(edge.id, "from", start, fromSide, edge.fromArrow === true, edge.color);
-        this.renderEdgeEndpointControl(edge.id, "to", end, toSide, edge.toArrow === true, edge.color);
-        this.renderEdgeToolbox(edge.id, edge, geometry.midpoint);
+        this.renderEdgeEndpointControl(edge.id, "from", start, fromSide, fromArrowhead, edge.color);
+        this.renderEdgeEndpointControl(edge.id, "to", end, toSide, toArrowhead, edge.color);
       }
     }
   }
-  renderEdgeLabelMask(defs, edgeId, label, point) {
+  renderEdgeLabelMask(defs, edgeId, label, point, labelSize) {
     const maskId = this.edgeLabelMaskId(edgeId);
-    const size = this.edgeLabelMaskSize(label);
+    const size = this.edgeLabelMaskSize(label, labelSize);
     const mask = createSvgElement(this.contentEl, "mask");
     mask.setAttr("id", maskId);
     mask.setAttr("maskUnits", "userSpaceOnUse");
@@ -3645,15 +4375,29 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     cutout.setAttr("y", String(point.y - size.height / 2));
     cutout.setAttr("width", String(size.width));
     cutout.setAttr("height", String(size.height));
-    cutout.setAttr("rx", String(size.height / 2));
-    cutout.setAttr("ry", String(size.height / 2));
+    cutout.setAttr("rx", String(Math.min(EDGE_LABEL_MASK_RADIUS, size.height / 2)));
+    cutout.setAttr("ry", String(Math.min(EDGE_LABEL_MASK_RADIUS, size.height / 2)));
     cutout.setAttr("fill", "black");
     cutout.setAttr("data-edge-label-mask-cutout", edgeId);
     mask.appendChild(cutout);
     defs.appendChild(mask);
     return maskId;
   }
-  updateEdgeLabelMask(edgeId, label, point) {
+  applyEdgeStrokeStyle(path, style, strokeWidth) {
+    if (style === "dashed") {
+      path.setAttr("stroke-dasharray", `${Math.max(6, strokeWidth * 4)} ${Math.max(5, strokeWidth * 3)}`);
+      path.setAttr("stroke-linecap", "butt");
+      return;
+    }
+    if (style === "dotted") {
+      path.setAttr("stroke-dasharray", `0 ${Math.max(5, strokeWidth * 3)}`);
+      path.setAttr("stroke-linecap", "round");
+      return;
+    }
+    path.removeAttribute("stroke-dasharray");
+    path.removeAttribute("stroke-linecap");
+  }
+  updateEdgeLabelMask(edgeId, label, point, labelSize) {
     var _a, _b, _c;
     const cutout = (_c = Array.from((_b = (_a = this.edgeSvgEl) == null ? void 0 : _a.querySelectorAll("rect[data-edge-label-mask-cutout]")) != null ? _b : []).find(
       (element) => element.getAttr("data-edge-label-mask-cutout") === edgeId
@@ -3661,26 +4405,29 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     if (!cutout) {
       return;
     }
-    const size = this.edgeLabelMaskSize(label);
+    const size = this.edgeLabelMaskSize(label, labelSize);
     cutout.setAttr("x", String(point.x - size.width / 2));
     cutout.setAttr("y", String(point.y - size.height / 2));
     cutout.setAttr("width", String(size.width));
     cutout.setAttr("height", String(size.height));
-    cutout.setAttr("rx", String(size.height / 2));
-    cutout.setAttr("ry", String(size.height / 2));
+    cutout.setAttr("rx", String(Math.min(EDGE_LABEL_MASK_RADIUS, size.height / 2)));
+    cutout.setAttr("ry", String(Math.min(EDGE_LABEL_MASK_RADIUS, size.height / 2)));
   }
   edgeLabelMaskId(edgeId) {
-    return `${this.edgeMarkerId}-label-mask-${edgeId.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+    return `${this.edgeMarkerBaseId}-label-mask-${edgeId.replace(/[^A-Za-z0-9_-]/g, "_")}`;
   }
-  edgeLabelMaskSize(label) {
-    return this.edgeLabelLayout(label);
+  edgeMarkerId(arrowhead) {
+    return `${this.edgeMarkerBaseId}-${arrowhead}`;
   }
-  renderEdgeLabelControl(edgeId, label, point, color) {
+  edgeLabelMaskSize(label, labelSize) {
+    return this.edgeLabelLayout(label, labelSize);
+  }
+  renderEdgeLabelControl(edgeId, label, point, color, labelSize) {
     var _a;
     if (!this.edgeOverlayEl) {
       return;
     }
-    const isSelected = edgeId === this.selectedEdgeId;
+    const isSelected = this.selectedEdgeIds.has(edgeId);
     const isEditing = edgeId === this.editingEdgeLabelId;
     const visibleLabel = (_a = label == null ? void 0 : label.trim()) != null ? _a : "";
     if (!visibleLabel && !isSelected && !isEditing) {
@@ -3689,18 +4436,17 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     const labelColor = "var(--text-normal)";
     if (isEditing) {
       const inputLabelColor = color != null ? color : labelColor;
-      const input = this.edgeOverlayEl.createEl("input", {
+      const input = this.edgeOverlayEl.createEl("textarea", {
         cls: "whiteboard-edge-label-input",
         attr: {
-          type: "text",
-          value: visibleLabel,
+          rows: "1",
+          spellcheck: "false",
           "aria-label": "Edge label"
         }
       });
+      input.value = visibleLabel;
       input.style.setProperty("--whiteboard-edge-label-color", inputLabelColor);
-      const editWidth = this.edgeLabelEditWidth(visibleLabel);
-      input.setAttr("data-whiteboard-edge-label-edit-width-base", String(editWidth));
-      input.style.setProperty("--whiteboard-edge-label-edit-width", `${editWidth * this.viewportZoom()}px`);
+      this.applyEdgeLabelElementLayout(input, visibleLabel, labelSize);
       this.positionEdgeOverlay(input, point);
       let committed = false;
       const commit = async () => {
@@ -3713,10 +4459,8 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       input.addEventListener("pointerdown", (event) => event.stopPropagation());
       input.addEventListener("click", (event) => event.stopPropagation());
       input.addEventListener("input", () => {
-        const nextWidth = this.edgeLabelEditWidth(input.value);
-        input.setAttr("data-whiteboard-edge-label-edit-width-base", String(nextWidth));
-        input.style.setProperty("--whiteboard-edge-label-edit-width", `${nextWidth * this.viewportZoom()}px`);
-        this.updateEdgeLabelMask(edgeId, input.value, point);
+        this.applyEdgeLabelElementLayout(input, input.value, labelSize);
+        this.updateEdgeLabelMask(edgeId, input.value, point, labelSize);
       });
       input.addEventListener("contextmenu", (event) => {
         event.preventDefault();
@@ -3756,6 +4500,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     button.toggleClass("is-selected", isSelected);
     button.setText(visibleLabel);
     button.style.setProperty("--whiteboard-edge-label-color", labelColor);
+    this.applyEdgeLabelElementLayout(button, visibleLabel, labelSize);
     this.positionEdgeOverlay(button, point);
     button.addEventListener("pointerdown", (event) => {
       event.preventDefault();
@@ -3764,7 +4509,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     button.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      if (this.selectedEdgeId === edgeId) {
+      if (this.selectedEdgeIds.has(edgeId)) {
         void this.startEdgeLabelEdit(edgeId);
       } else {
         void this.selectEdge(edgeId);
@@ -3781,39 +4526,37 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       this.showEdgeMenu(event, edgeId);
     });
   }
-  edgeLabelEditWidth(label) {
-    return this.edgeLabelLayout(label).width;
-  }
-  edgeLabelLayout(label) {
+  edgeLabelLayout(label, labelSize) {
     const text = label.trim().replace(/\s+/g, " ");
+    const fontSize = this.edgeLabelFontSize(labelSize);
     if (!text) {
       return { width: EDGE_LABEL_MIN_WIDTH, height: EDGE_LABEL_MIN_HEIGHT };
     }
     const maxContentWidth = EDGE_LABEL_MAX_WIDTH - EDGE_LABEL_PADDING_X * 2;
-    const lines = this.wrapEdgeLabelText(text, maxContentWidth);
-    const longestLine = Math.max(...lines.map((line) => this.edgeLabelTextWidth(line)));
+    const lines = this.wrapEdgeLabelText(text, maxContentWidth, fontSize);
+    const longestLine = Math.max(...lines.map((line) => this.edgeLabelTextWidth(line, fontSize)));
     return {
       width: Math.min(EDGE_LABEL_MAX_WIDTH, Math.max(EDGE_LABEL_MIN_WIDTH, longestLine + EDGE_LABEL_PADDING_X * 2)),
-      height: Math.max(EDGE_LABEL_MIN_HEIGHT, lines.length * EDGE_LABEL_FONT_SIZE * EDGE_LABEL_LINE_HEIGHT + EDGE_LABEL_PADDING_Y * 2)
+      height: Math.max(EDGE_LABEL_MIN_HEIGHT, lines.length * fontSize * EDGE_LABEL_LINE_HEIGHT + EDGE_LABEL_PADDING_Y * 2)
     };
   }
-  wrapEdgeLabelText(text, maxContentWidth) {
+  wrapEdgeLabelText(text, maxContentWidth, fontSize) {
     var _a;
     const lines = [];
     let currentLine = "";
     for (const word of text.split(" ")) {
       const nextLine = currentLine ? `${currentLine} ${word}` : word;
-      if (this.edgeLabelTextWidth(nextLine) <= maxContentWidth) {
+      if (this.edgeLabelTextWidth(nextLine, fontSize) <= maxContentWidth) {
         currentLine = nextLine;
         continue;
       }
       if (currentLine) {
         lines.push(currentLine);
       }
-      if (this.edgeLabelTextWidth(word) <= maxContentWidth) {
+      if (this.edgeLabelTextWidth(word, fontSize) <= maxContentWidth) {
         currentLine = word;
       } else {
-        const split = this.splitEdgeLabelWord(word, maxContentWidth);
+        const split = this.splitEdgeLabelWord(word, maxContentWidth, fontSize);
         lines.push(...split.slice(0, -1));
         currentLine = (_a = split[split.length - 1]) != null ? _a : "";
       }
@@ -3823,12 +4566,12 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     }
     return lines.length > 0 ? lines : [text];
   }
-  splitEdgeLabelWord(word, maxContentWidth) {
+  splitEdgeLabelWord(word, maxContentWidth, fontSize) {
     const lines = [];
     let currentLine = "";
     for (const char of Array.from(word)) {
       const nextLine = `${currentLine}${char}`;
-      if (currentLine && this.edgeLabelTextWidth(nextLine) > maxContentWidth) {
+      if (currentLine && this.edgeLabelTextWidth(nextLine, fontSize) > maxContentWidth) {
         lines.push(currentLine);
         currentLine = char;
       } else {
@@ -3840,25 +4583,43 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     }
     return lines;
   }
-  edgeLabelTextWidth(text) {
-    return Array.from(text).reduce((width, char) => width + this.edgeLabelCharWidth(char), 0);
+  edgeLabelTextWidth(text, fontSize) {
+    return Array.from(text).reduce((width, char) => width + this.edgeLabelCharWidth(char, fontSize), 0);
   }
-  edgeLabelCharWidth(char) {
+  edgeLabelCharWidth(char, fontSize) {
     if (/\s/.test(char)) {
-      return 3.2;
+      return fontSize * 0.33;
     }
     if (/[\u3400-\u9fff]/.test(char)) {
-      return EDGE_LABEL_FONT_SIZE;
+      return fontSize;
     }
     if (/[A-Z0-9]/.test(char)) {
-      return 6.8;
+      return fontSize * 0.65;
     }
     if (/[.,:;|!'"`]/.test(char)) {
-      return 3.4;
+      return fontSize * 0.33;
     }
-    return 6.1;
+    return fontSize * 0.6;
   }
-  renderEdgeEndpointControl(edgeId, endpoint, point, side, hasArrow, color) {
+  edgeLabelFontSize(labelSize) {
+    return EDGE_LABEL_FONT_SIZE_BY_SIZE[labelSize];
+  }
+  applyEdgeLabelElementLayout(element, label, labelSize) {
+    const size = this.edgeLabelLayout(label, labelSize);
+    element.setAttr("data-whiteboard-edge-label-width-base", String(size.width));
+    element.setAttr("data-whiteboard-edge-label-height-base", String(size.height));
+    element.setAttr("data-whiteboard-edge-label-font-size-base", String(this.edgeLabelFontSize(labelSize)));
+    this.applyEdgeLabelElementSize(element, size, this.viewportZoom());
+  }
+  applyEdgeLabelElementSize(element, size, zoom) {
+    element.style.setProperty("--whiteboard-edge-label-width", `${size.width * zoom}px`);
+    element.style.setProperty("--whiteboard-edge-label-height", `${size.height * zoom}px`);
+    const fontSize = Number(element.getAttr("data-whiteboard-edge-label-font-size-base"));
+    if (Number.isFinite(fontSize)) {
+      element.style.setProperty("--whiteboard-edge-label-font-size", `${fontSize * zoom}px`);
+    }
+  }
+  renderEdgeEndpointControl(edgeId, endpoint, point, side, arrowhead, color) {
     if (!this.edgeOverlayEl) {
       return;
     }
@@ -3866,7 +4627,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       cls: `whiteboard-edge-endpoint whiteboard-edge-endpoint-${side}`,
       attr: {
         type: "button",
-        "aria-label": hasArrow ? "Hide arrow at this end" : "Show arrow at this end",
+        "aria-label": endpoint === "from" ? "Start endpoint" : "End endpoint",
         "data-edge-endpoint": endpoint
       }
     });
@@ -3891,8 +4652,8 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       attr: { "data-edge-id": edgeId }
     });
     const arrowGroup = toolbox.createDiv({ cls: "whiteboard-edge-toolbox-group" });
-    this.renderEdgeToolboxArrowButton(arrowGroup, edgeId, "from", edge.fromArrow === true);
-    this.renderEdgeToolboxArrowButton(arrowGroup, edgeId, "to", edge.toArrow === true);
+    this.renderEdgeToolboxArrowheadPicker(arrowGroup, edgeId, edge, "from");
+    this.renderEdgeToolboxArrowheadPicker(arrowGroup, edgeId, edge, "to");
     const colorGroup = toolbox.createDiv({ cls: "whiteboard-edge-toolbox-group whiteboard-edge-toolbox-colors" });
     for (const option of EDGE_COLOR_OPTIONS) {
       const swatch = colorGroup.createEl("button", {
@@ -3922,21 +4683,15 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     });
     this.positionEdgeToolbox(toolbox, point);
   }
-  renderEdgeToolboxArrowButton(parent, edgeId, endpoint, enabled) {
-    const button = parent.createEl("button", {
-      cls: `whiteboard-edge-toolbox-button whiteboard-edge-toolbox-arrow whiteboard-edge-toolbox-arrow-${endpoint}`,
-      attr: {
-        type: "button",
-        "aria-label": endpoint === "from" ? "Arrow at first end" : "Arrow at second end"
+  renderEdgeToolboxArrowheadPicker(parent, edgeId, edge, endpoint) {
+    this.renderArrowheadPicker(parent, endpoint, this.resolveEdgeArrowhead(edge, endpoint), {
+      buttonClass: `whiteboard-edge-toolbox-button whiteboard-edge-toolbox-arrow whiteboard-edge-toolbox-arrow-${endpoint}`,
+      onSelect: (arrowhead) => {
+        void this.setEdgeArrowhead(edgeId, endpoint, arrowhead);
+      },
+      registerEvent: (element, type, listener) => {
+        element.addEventListener(type, listener);
       }
-    });
-    button.toggleClass("is-active", enabled);
-    (0, import_obsidian7.setIcon)(button, endpoint === "from" ? "arrow-left" : "arrow-right");
-    button.addEventListener("pointerdown", (event) => event.stopPropagation());
-    button.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      void this.toggleEdgeEndpointArrow(edgeId, endpoint);
     });
   }
   positionEdgeToolbox(toolbox, point) {
@@ -3974,9 +4729,10 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       if (Number.isFinite(x) && Number.isFinite(y)) {
         this.applyEdgeOverlayPosition(element, { x, y });
       }
-      const editWidth = Number(element.getAttr("data-whiteboard-edge-label-edit-width-base"));
-      if (Number.isFinite(editWidth)) {
-        element.style.setProperty("--whiteboard-edge-label-edit-width", `${editWidth * zoom}px`);
+      const labelWidth = Number(element.getAttr("data-whiteboard-edge-label-width-base"));
+      const labelHeight = Number(element.getAttr("data-whiteboard-edge-label-height-base"));
+      if (Number.isFinite(labelWidth) && Number.isFinite(labelHeight)) {
+        this.applyEdgeLabelElementSize(element, { width: labelWidth, height: labelHeight }, zoom);
       }
     });
   }
@@ -3995,6 +4751,49 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.applySelectionClasses();
     this.renderEdges();
     this.updateToolbarControls();
+  }
+  async toggleEdgeSelection(edgeId, mode) {
+    if (!this.findEdge(edgeId)) {
+      return;
+    }
+    if (this.activeEditorCardId) {
+      await this.exitActiveEditor();
+    }
+    this.clearPendingConnection();
+    this.editingEdgeLabelId = null;
+    this.pendingEdgeLabelFocusId = null;
+    if (mode === "replace") {
+      this.selectedCardIds.clear();
+      this.selectedEdgeId = edgeId;
+    } else if (mode === "add") {
+      this.selectedEdgeIds.add(edgeId);
+    } else if (this.selectedEdgeIds.has(edgeId)) {
+      this.selectedEdgeIds.delete(edgeId);
+    } else {
+      this.selectedEdgeIds.add(edgeId);
+    }
+    this.renderEdges();
+    this.applySelectionClasses();
+    this.updateToolbarControls();
+  }
+  handleEdgePointerDown(event, edgeId) {
+    if (event.button !== 0) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.shiftKey) {
+      void this.toggleEdgeSelection(edgeId, "add");
+      return;
+    }
+    if (this.isToggleSelectionEvent(event)) {
+      if (event.ctrlKey) {
+        this.suppressNextContextMenu = true;
+      }
+      void this.toggleEdgeSelection(edgeId, "toggle");
+      return;
+    }
+    void this.toggleEdgeSelection(edgeId, "replace");
   }
   async startEdgeLabelEdit(edgeId) {
     if (!this.findEdge(edgeId)) {
@@ -4063,15 +4862,15 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.hideConnectionPreview();
     this.applySelectionClasses();
   }
-  async toggleEdgeEndpointArrow(edgeId, endpoint) {
+  async setEdgeArrowhead(edgeId, endpoint, arrowhead) {
     const edge = this.findEdge(edgeId);
     if (!edge) {
       return;
     }
     if (endpoint === "from") {
-      edge.fromArrow = !edge.fromArrow;
+      edge.fromArrowhead = arrowhead;
     } else {
-      edge.toArrow = !edge.toArrow;
+      edge.toArrowhead = arrowhead;
     }
     this.selectedEdgeId = edgeId;
     await this.saveBoardNow();
@@ -4155,13 +4954,15 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     }
     void this.selectEdge(edgeId).then(() => {
       const edge = this.findEdge(edgeId);
-      const hasArrow = endpoint === "from" ? (edge == null ? void 0 : edge.fromArrow) === true : (edge == null ? void 0 : edge.toArrow) === true;
       const menu = new import_obsidian7.Menu();
-      menu.addItem((item) => {
-        item.setTitle(hasArrow ? "Hide arrow here" : "Show arrow here").setIcon(hasArrow ? "minus" : "arrow-big-down").onClick(() => {
-          void this.toggleEdgeEndpointArrow(edgeId, endpoint);
+      const activeArrowhead = edge ? this.resolveEdgeArrowhead(edge, endpoint) : "none";
+      for (const option of EDGE_ARROWHEAD_OPTIONS) {
+        menu.addItem((item) => {
+          item.setTitle(option.label).setIcon(option.value === activeArrowhead ? "check" : edgeArrowheadIcon(option.value, endpoint)).onClick(() => {
+            void this.setEdgeArrowhead(edgeId, endpoint, option.value);
+          });
         });
-      });
+      }
       menu.addItem((item) => {
         item.setTitle("Delete edge").setIcon("trash-2").onClick(() => {
           void this.deleteEdge(edgeId);
@@ -4229,8 +5030,8 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       to,
       fromSide: fromSide != null ? fromSide : void 0,
       toSide: toSide != null ? toSide : void 0,
-      fromArrow: false,
-      toArrow: true,
+      fromArrowhead: DEFAULT_EDGE_FROM_ARROWHEAD,
+      toArrowhead: DEFAULT_EDGE_TO_ARROWHEAD,
       graphMode: "whiteboard-only"
     });
     await this.saveBoardNow();
@@ -4630,26 +5431,36 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.renderEdges();
     this.applySelectionClasses();
   }
-  async deleteSelectedCard() {
-    const selectedIds = this.selectedCardIdsArray();
-    if (selectedIds.length === 0) {
+  async deleteSelectedElements() {
+    const selectedCardIds = this.selectedCardIdsArray();
+    const selectedEdgeIds = this.selectedEdgeIdsArray();
+    if (selectedCardIds.length === 0 && selectedEdgeIds.length === 0) {
       return;
     }
-    await this.deleteCards(selectedIds);
+    if (selectedEdgeIds.length > 0) {
+      await this.deleteEdges(selectedEdgeIds);
+    }
+    if (selectedCardIds.length > 0) {
+      await this.deleteCards(selectedCardIds);
+    }
   }
   async deleteEdge(edgeId) {
+    await this.deleteEdges([edgeId]);
+  }
+  async deleteEdges(edgeIds) {
     if (!this.model) {
       return;
     }
+    const edgeIdSet = new Set(edgeIds);
     const before = this.model.edges.length;
-    this.model.edges = this.model.edges.filter((edge) => edge.id !== edgeId);
+    this.model.edges = this.model.edges.filter((edge) => !edgeIdSet.has(edge.id));
     if (this.model.edges.length === before) {
       return;
     }
-    if (this.selectedEdgeId === edgeId) {
-      this.selectedEdgeId = null;
+    for (const edgeId of edgeIdSet) {
+      this.selectedEdgeIds.delete(edgeId);
     }
-    if (this.editingEdgeLabelId === edgeId) {
+    if (this.editingEdgeLabelId && edgeIdSet.has(this.editingEdgeLabelId)) {
       this.editingEdgeLabelId = null;
       this.pendingEdgeLabelFocusId = null;
     }
@@ -4678,7 +5489,13 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       }
     }
     this.model.cards = this.model.cards.filter((candidate) => !cardIdSet.has(candidate.id));
-    this.model.edges = this.model.edges.filter((edge) => !cardIdSet.has(edge.from) && !cardIdSet.has(edge.to));
+    this.model.edges = this.model.edges.filter((edge) => {
+      const keep = !cardIdSet.has(edge.from) && !cardIdSet.has(edge.to);
+      if (!keep) {
+        this.selectedEdgeIds.delete(edge.id);
+      }
+      return keep;
+    });
     for (const cardId of cardIdSet) {
       this.selectedCardIds.delete(cardId);
     }
@@ -4688,8 +5505,12 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     if (this.pendingEdgeFromId && cardIdSet.has(this.pendingEdgeFromId)) {
       this.clearPendingConnection();
     }
-    if (this.selectedEdgeId && !this.findEdge(this.selectedEdgeId)) {
-      this.selectedEdgeId = null;
+    for (const edgeId of Array.from(this.selectedEdgeIds)) {
+      if (!this.findEdge(edgeId)) {
+        this.selectedEdgeIds.delete(edgeId);
+      }
+    }
+    if (this.editingEdgeLabelId && !this.findEdge(this.editingEdgeLabelId)) {
       this.editingEdgeLabelId = null;
       this.pendingEdgeLabelFocusId = null;
     }
@@ -4854,8 +5675,12 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     if (this.pendingEdgeFromId && !this.findCard(this.pendingEdgeFromId)) {
       this.clearPendingConnection();
     }
-    if (this.selectedEdgeId && !this.findEdge(this.selectedEdgeId)) {
-      this.selectedEdgeId = null;
+    for (const edgeId of Array.from(this.selectedEdgeIds)) {
+      if (!this.findEdge(edgeId)) {
+        this.selectedEdgeIds.delete(edgeId);
+      }
+    }
+    if (this.editingEdgeLabelId && !this.findEdge(this.editingEdgeLabelId)) {
       this.editingEdgeLabelId = null;
       this.pendingEdgeLabelFocusId = null;
     }
@@ -4998,7 +5823,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
   async deselectAll() {
     const activeCardId = this.activeEditorCardId;
     const shouldRender = this.needsRenderForInteractionStateReset(activeCardId);
-    const hadSelectedEdge = Boolean(this.selectedEdgeId || this.editingEdgeLabelId);
+    const hadSelectedEdge = Boolean(this.selectedEdgeIds.size > 0 || this.editingEdgeLabelId);
     if (this.activeEditorCardId) {
       const card = this.findCard(this.activeEditorCardId);
       if (card == null ? void 0 : card.path) {
@@ -5006,9 +5831,9 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       }
       this.embeddedNoteLeaves.blur(this.activeEditorCardId);
     }
-    const hadState = this.selectedCardIds.size > 0 || this.selectedEdgeId || this.editingEdgeLabelId || this.activeEditorCardId || this.pendingEdgeFromId || this.renamingCardId;
+    const hadState = this.selectedCardIds.size > 0 || this.selectedEdgeIds.size > 0 || this.editingEdgeLabelId || this.activeEditorCardId || this.pendingEdgeFromId || this.renamingCardId;
     this.selectedCardIds.clear();
-    this.selectedEdgeId = null;
+    this.selectedEdgeIds.clear();
     this.editingEdgeLabelId = null;
     this.pendingEdgeLabelFocusId = null;
     this.activeEditorCardId = null;
@@ -5261,7 +6086,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-min-height", `${EDGE_LABEL_MIN_HEIGHT * scale}px`);
     this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-padding-y", `${EDGE_LABEL_PADDING_Y * scale}px`);
     this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-padding-x", `${EDGE_LABEL_PADDING_X * scale}px`);
-    this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-font-size", `${EDGE_LABEL_FONT_SIZE * scale}px`);
+    this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-font-size", `${this.edgeLabelFontSize(DEFAULT_EDGE_LABEL_SIZE) * scale}px`);
     this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-line-height", String(EDGE_LABEL_LINE_HEIGHT));
     this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-empty-size", `${16 * scale}px`);
     this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-empty-dot-size", `${4 * scale}px`);
@@ -5269,6 +6094,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-border-width", `${Math.max(1, scale)}px`);
   }
   applyCardBox(card, element = this.cardElements.get(card.id)) {
+    var _a, _b;
     if (!element) {
       return;
     }
@@ -5278,6 +6104,24 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     element.style.setProperty("--whiteboard-card-width", `${size.width}px`);
     element.style.setProperty("--whiteboard-card-height", `${size.height}px`);
     element.style.setProperty("--whiteboard-card-z", String(card.z));
+    element.setAttr("data-color", this.resolveCardColor(card));
+    const strokeWidth = this.resolveCardStrokeWidth(card);
+    const fillColor = (_a = card.fillColor) == null ? void 0 : _a.trim();
+    if (fillColor) {
+      element.setAttr("data-color", "custom");
+      element.style.setProperty("--whiteboard-card-fill-color", fillColor);
+    } else {
+      element.style.removeProperty("--whiteboard-card-fill-color");
+    }
+    if (strokeWidth > 0) {
+      element.style.setProperty("--whiteboard-card-stroke-width", `${strokeWidth}px`);
+      element.style.setProperty("--whiteboard-card-stroke-color", ((_b = card.strokeColor) == null ? void 0 : _b.trim()) || "var(--interactive-accent)");
+      element.style.setProperty("--whiteboard-card-stroke-style", this.resolveCardStrokeStyle(card));
+    } else {
+      element.style.removeProperty("--whiteboard-card-stroke-width");
+      element.style.removeProperty("--whiteboard-card-stroke-color");
+      element.style.removeProperty("--whiteboard-card-stroke-style");
+    }
   }
   resolveCardSize(card) {
     var _a;
@@ -5296,6 +6140,27 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       return "default";
     }
     return (_c = (_b = card.color) != null ? _b : card.path ? (_a = this.notes.get(card.path)) == null ? void 0 : _a.defaults.color : void 0) != null ? _c : this.model.settings.defaultCardColor;
+  }
+  resolveCardStrokeWidth(card) {
+    var _a;
+    return clampCanvasNumber((_a = card.strokeWidth) != null ? _a : 0, 0, 8);
+  }
+  resolveCardStrokeStyle(card) {
+    return strokeStyleValue(card.strokeStyle);
+  }
+  resolveEdgeStrokeWidth(edge) {
+    var _a;
+    return clampCanvasNumber((_a = edge.strokeWidth) != null ? _a : DEFAULT_EDGE_STROKE_WIDTH, 0, 8);
+  }
+  resolveEdgeStrokeStyle(edge) {
+    return strokeStyleValue(edge.style);
+  }
+  resolveEdgeArrowhead(edge, endpoint) {
+    return edgeArrowheadValue2(endpoint === "from" ? edge.fromArrowhead : edge.toArrowhead);
+  }
+  resolveEdgeLabelSize(edge) {
+    var _a;
+    return (_a = edge.labelSize) != null ? _a : DEFAULT_EDGE_LABEL_SIZE;
   }
   refreshCardsForPath(path) {
     if (!this.model) {
@@ -5332,16 +6197,42 @@ var WhiteboardView = class extends import_obsidian7.FileView {
   selectedCardIdsArray() {
     return Array.from(this.selectedCardIds);
   }
+  selectedEdges() {
+    if (!this.model) {
+      return [];
+    }
+    return this.selectedEdgeIdsArray().flatMap((edgeId) => {
+      const edge = this.findEdge(edgeId);
+      return edge ? [edge] : [];
+    });
+  }
+  selectedEdgeIdsArray() {
+    return Array.from(this.selectedEdgeIds);
+  }
   setSelectedCardIds(cardIds) {
-    const hadSelectedEdge = Boolean(this.selectedEdgeId || this.editingEdgeLabelId);
+    const hadSelectedEdge = Boolean(this.selectedEdgeIds.size > 0 || this.editingEdgeLabelId);
     this.selectedCardIds = new Set(cardIds.filter((cardId) => Boolean(this.findCard(cardId))));
     if (this.selectedCardIds.size > 0) {
-      this.selectedEdgeId = null;
+      this.selectedEdgeIds.clear();
       this.editingEdgeLabelId = null;
       this.pendingEdgeLabelFocusId = null;
       if (hadSelectedEdge) {
         this.renderEdges();
       }
+    }
+  }
+  setSelectedElementIds(cardIds, edgeIds) {
+    const nextCardIds = new Set(cardIds.filter((cardId) => Boolean(this.findCard(cardId))));
+    const nextEdgeIds = new Set(edgeIds.filter((edgeId) => Boolean(this.findEdge(edgeId))));
+    const edgeSelectionChanged = !setsEqual(this.selectedEdgeIds, nextEdgeIds);
+    this.selectedCardIds = nextCardIds;
+    this.selectedEdgeIds = nextEdgeIds;
+    if (this.editingEdgeLabelId && !nextEdgeIds.has(this.editingEdgeLabelId)) {
+      this.editingEdgeLabelId = null;
+      this.pendingEdgeLabelFocusId = null;
+    }
+    if (edgeSelectionChanged) {
+      this.renderEdges();
     }
   }
   isCardSelected(cardId) {
@@ -5360,6 +6251,263 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     }
     const firstColor = this.resolveCardColor(selectedCards[0]);
     return selectedCards.every((card) => this.resolveCardColor(card) === firstColor) ? firstColor : "default";
+  }
+  commonCardColor(cards) {
+    if (cards.length === 0) {
+      return null;
+    }
+    const firstColor = this.resolveCardColor(cards[0]);
+    return cards.every((card) => this.resolveCardColor(card) === firstColor) ? firstColor : null;
+  }
+  commonCardFillValue(cards) {
+    if (cards.length === 0) {
+      return void 0;
+    }
+    const firstValue = this.cardFillInputValue(cards[0]);
+    return cards.every((card) => this.cardFillInputValue(card) === firstValue) ? firstValue : void 0;
+  }
+  commonCardFillPreset(cards) {
+    if (cards.length === 0 || cards.some((card) => {
+      var _a;
+      return Boolean((_a = card.fillColor) == null ? void 0 : _a.trim()) && !isThemeColorReference(card.fillColor);
+    })) {
+      return void 0;
+    }
+    const firstColor = this.resolveCardColor(cards[0]);
+    return cards.every((card) => this.resolveCardColor(card) === firstColor) ? firstColor : void 0;
+  }
+  cardFillInputValue(card) {
+    var _a;
+    const customColor = (_a = card.fillColor) == null ? void 0 : _a.trim();
+    if (customColor) {
+      return isThemeColorReference(customColor) ? null : customColor;
+    }
+    const preset = this.resolveCardColor(card);
+    if (preset === "default") {
+      return null;
+    }
+    return this.cardPresetColorValue(preset);
+  }
+  cardPresetColorValue(color) {
+    var _a, _b;
+    return (_b = (_a = CARD_COLOR_OPTIONS.find((option) => option.value === color)) == null ? void 0 : _a.swatch) != null ? _b : null;
+  }
+  commonCardStrokeWidth(cards) {
+    if (cards.length === 0) {
+      return null;
+    }
+    const firstWidth = this.resolveCardStrokeWidth(cards[0]);
+    return cards.every((card) => this.resolveCardStrokeWidth(card) === firstWidth) ? firstWidth : null;
+  }
+  commonCardStrokeColor(cards) {
+    var _a;
+    if (cards.length === 0) {
+      return void 0;
+    }
+    const firstColor = ((_a = cards[0].strokeColor) == null ? void 0 : _a.trim()) || null;
+    return cards.every((card) => {
+      var _a2;
+      return (((_a2 = card.strokeColor) == null ? void 0 : _a2.trim()) || null) === firstColor;
+    }) ? firstColor : void 0;
+  }
+  commonEdgeStrokeWidth(edges) {
+    if (edges.length === 0) {
+      return null;
+    }
+    const firstWidth = this.resolveEdgeStrokeWidth(edges[0]);
+    return edges.every((edge) => this.resolveEdgeStrokeWidth(edge) === firstWidth) ? firstWidth : null;
+  }
+  commonEdgeColor(edges) {
+    var _a;
+    if (edges.length === 0) {
+      return void 0;
+    }
+    const firstColor = (_a = edges[0].color) != null ? _a : null;
+    return edges.every((edge) => {
+      var _a2;
+      return ((_a2 = edge.color) != null ? _a2 : null) === firstColor;
+    }) ? firstColor : void 0;
+  }
+  commonEdgeArrowhead(edges, endpoint) {
+    if (edges.length === 0) {
+      return null;
+    }
+    const firstValue = this.resolveEdgeArrowhead(edges[0], endpoint);
+    return edges.every((edge) => this.resolveEdgeArrowhead(edge, endpoint) === firstValue) ? firstValue : null;
+  }
+  commonSelectionStrokeColor(cards, edges) {
+    const values = [
+      ...cards.map((card) => {
+        var _a;
+        return ((_a = card.strokeColor) == null ? void 0 : _a.trim()) || null;
+      }),
+      ...edges.map((edge) => {
+        var _a;
+        return (_a = edge.color) != null ? _a : null;
+      })
+    ];
+    return commonValue(values);
+  }
+  commonSelectionStrokeWidth(cards, edges) {
+    var _a;
+    const values = [
+      ...cards.map((card) => this.resolveCardStrokeWidth(card)),
+      ...edges.map((edge) => this.resolveEdgeStrokeWidth(edge))
+    ];
+    return (_a = commonValue(values)) != null ? _a : null;
+  }
+  commonSelectionStrokeStyle(cards, edges) {
+    var _a;
+    const values = [
+      ...cards.map((card) => this.resolveCardStrokeStyle(card)),
+      ...edges.map((edge) => this.resolveEdgeStrokeStyle(edge))
+    ];
+    return (_a = commonValue(values)) != null ? _a : null;
+  }
+  commonSelectionStrokeType(cards, edges) {
+    const widths = [
+      ...cards.map((card) => this.resolveCardStrokeWidth(card)),
+      ...edges.map((edge) => this.resolveEdgeStrokeWidth(edge))
+    ];
+    if (widths.length === 0) {
+      return null;
+    }
+    const allNoStroke = widths.every((width) => width === 0);
+    if (allNoStroke) {
+      return "none";
+    }
+    if (widths.some((width) => width === 0)) {
+      return null;
+    }
+    return this.commonSelectionStrokeStyle(cards, edges);
+  }
+  commonEdgeLabelSize(edges) {
+    if (edges.length === 0) {
+      return null;
+    }
+    const firstSize = this.resolveEdgeLabelSize(edges[0]);
+    return edges.every((edge) => this.resolveEdgeLabelSize(edge) === firstSize) ? firstSize : null;
+  }
+  async setSelectedStrokeWidth(width) {
+    const cards = this.selectedCards();
+    const edges = this.selectedEdges();
+    if (cards.length === 0 && edges.length === 0) {
+      return;
+    }
+    for (const card of cards) {
+      card.strokeWidth = width;
+      this.applyCardBox(card);
+    }
+    for (const edge of edges) {
+      edge.strokeWidth = width === DEFAULT_EDGE_STROKE_WIDTH ? void 0 : width;
+    }
+    await this.saveBoardNow();
+    this.renderEdges();
+    this.applySelectionClasses();
+  }
+  async setSelectedStrokeColor(color) {
+    const cards = this.selectedCards();
+    const edges = this.selectedEdges();
+    if (cards.length === 0 && edges.length === 0) {
+      return;
+    }
+    for (const card of cards) {
+      card.strokeColor = color != null ? color : void 0;
+      this.applyCardBox(card);
+    }
+    for (const edge of edges) {
+      edge.color = color != null ? color : void 0;
+    }
+    await this.saveBoardNow();
+    this.renderEdges();
+    this.applySelectionClasses();
+  }
+  async setSelectedStrokeType(type) {
+    if (type === "none") {
+      await this.setSelectedStrokeWidth(0);
+      return;
+    }
+    const cards = this.selectedCards();
+    const edges = this.selectedEdges();
+    if (cards.length === 0 && edges.length === 0) {
+      return;
+    }
+    for (const card of cards) {
+      if (this.resolveCardStrokeWidth(card) === 0) {
+        card.strokeWidth = DEFAULT_CARD_VISIBLE_STROKE_WIDTH;
+      }
+      card.strokeStyle = type === DEFAULT_STROKE_STYLE ? void 0 : type;
+      this.applyCardBox(card);
+    }
+    for (const edge of edges) {
+      if (this.resolveEdgeStrokeWidth(edge) === 0) {
+        edge.strokeWidth = void 0;
+      }
+      edge.style = type === DEFAULT_STROKE_STYLE ? void 0 : type;
+    }
+    await this.saveBoardNow();
+    this.renderEdges();
+    this.applySelectionClasses();
+  }
+  async setSelectedStrokeStyle(style) {
+    const cards = this.selectedCards();
+    const edges = this.selectedEdges();
+    if (cards.length === 0 && edges.length === 0) {
+      return;
+    }
+    for (const card of cards) {
+      card.strokeStyle = style === DEFAULT_STROKE_STYLE ? void 0 : style;
+      this.applyCardBox(card);
+    }
+    for (const edge of edges) {
+      edge.style = style === DEFAULT_STROKE_STYLE ? void 0 : style;
+    }
+    await this.saveBoardNow();
+    this.renderEdges();
+    this.applySelectionClasses();
+  }
+  async setSelectedCardsFillColor(color) {
+    const cards = this.selectedCards();
+    if (cards.length === 0) {
+      return;
+    }
+    for (const card of cards) {
+      card.fillColor = color != null ? color : void 0;
+      if (color) {
+        card.color = "default";
+      }
+      this.applyCardBox(card);
+    }
+    await this.saveBoardNow();
+    this.applySelectionClasses();
+  }
+  async setSelectedEdgesLabelSize(labelSize) {
+    const edges = this.selectedEdges();
+    if (edges.length === 0) {
+      return;
+    }
+    for (const edge of edges) {
+      edge.labelSize = labelSize === DEFAULT_EDGE_LABEL_SIZE ? void 0 : labelSize;
+    }
+    await this.saveBoardNow();
+    this.renderEdges();
+    this.applySelectionClasses();
+  }
+  async setSelectedEdgesArrowhead(endpoint, arrowhead) {
+    const edges = this.selectedEdges();
+    if (edges.length === 0) {
+      return;
+    }
+    for (const edge of edges) {
+      if (endpoint === "from") {
+        edge.fromArrowhead = arrowhead;
+      } else {
+        edge.toArrowhead = arrowhead;
+      }
+    }
+    await this.saveBoardNow();
+    this.renderEdges();
+    this.applySelectionClasses();
   }
   updateToolbarControls() {
     var _a, _b, _c, _d;
@@ -5407,6 +6555,13 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     const bounds = this.selectionBounds(dragState);
     return this.model.cards.filter((card) => this.cardIntersectsBounds(card, bounds)).map((card) => card.id);
   }
+  edgeIdsInSelection(dragState) {
+    if (!this.model) {
+      return [];
+    }
+    const bounds = this.selectionBounds(dragState);
+    return this.model.edges.filter((edge) => this.edgeIntersectsBounds(edge, bounds)).map((edge) => edge.id);
+  }
   selectionBounds(dragState) {
     const start = this.screenToWorld(dragState.startClientX, dragState.startClientY);
     const current = this.screenToWorld(dragState.currentClientX, dragState.currentClientY);
@@ -5426,6 +6581,40 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     const boundsRight = bounds.x + bounds.width;
     const boundsBottom = bounds.y + bounds.height;
     return card.x <= boundsRight && cardRight >= bounds.x && card.y <= boundsBottom && cardBottom >= bounds.y;
+  }
+  edgeIntersectsBounds(edge, bounds) {
+    const from = this.findCard(edge.from);
+    const to = this.findCard(edge.to);
+    if (!from || !to) {
+      return false;
+    }
+    const fromCenter = this.cardCenterPoint(from);
+    const toCenter = this.cardCenterPoint(to);
+    const fromSide = this.resolveConnectionSide(from, toCenter, edge.fromSide);
+    const toSide = this.resolveConnectionSide(to, fromCenter, edge.toSide);
+    const start = this.cardSidePoint(from, fromSide);
+    const end = this.cardSidePoint(to, toSide);
+    const fromVector = this.connectionSideVector(fromSide);
+    const toVector = this.connectionSideVector(toSide);
+    const distance = Math.max(72, Math.min(240, Math.hypot(end.x - start.x, end.y - start.y) * 0.42));
+    const c1 = {
+      x: start.x + fromVector.x * distance,
+      y: start.y + fromVector.y * distance
+    };
+    const c2 = {
+      x: end.x + toVector.x * distance,
+      y: end.y + toVector.y * distance
+    };
+    for (let index = 0; index <= 32; index += 1) {
+      const point = this.cubicBezierPoint(start, c1, c2, end, index / 32);
+      if (this.pointInBounds(point, bounds)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  pointInBounds(point, bounds) {
+    return point.x >= bounds.x && point.x <= bounds.x + bounds.width && point.y >= bounds.y && point.y <= bounds.y + bounds.height;
   }
   findCard(id) {
     var _a, _b;
@@ -5569,6 +6758,29 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       this.scheduleBoardSave();
     }
   }
+  requestViewportResizeFrame() {
+    const win = this.contentEl.ownerDocument.defaultView;
+    if (!win) {
+      this.applyViewport();
+      return;
+    }
+    if (this.viewportResizeFrame !== null) {
+      return;
+    }
+    this.viewportResizeFrame = win.requestAnimationFrame(() => {
+      this.viewportResizeFrame = null;
+      this.applyViewport();
+    });
+  }
+  cancelViewportResizeFrame() {
+    const win = this.contentEl.ownerDocument.defaultView;
+    if (!win || this.viewportResizeFrame === null) {
+      this.viewportResizeFrame = null;
+      return;
+    }
+    win.cancelAnimationFrame(this.viewportResizeFrame);
+    this.viewportResizeFrame = null;
+  }
   looksLikeMouseWheel(event) {
     if (event.deltaMode !== 0) {
       return true;
@@ -5594,6 +6806,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       element.toggleClass("is-edge-source", cardId === this.pendingEdgeFromId);
       element.toggleClass("is-connection-candidate", isConnecting && cardId !== this.pendingEdgeFromId);
     }
+    this.updateSelectionStyleToolbox();
   }
   needsRenderForInteractionStateReset(activeCardId) {
     return Boolean(
@@ -5625,12 +6838,17 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     }
   }
   unloadRenderScope() {
+    this.unloadSelectionStyleToolbox();
+    this.cancelViewportResizeFrame();
     if (this.renderScope) {
       this.renderScope.unload();
       this.renderScope = null;
     }
     this.selectionBoxEl = null;
     this.edgeOverlayEl = null;
+    this.selectionStyleToolboxEl = null;
+    this.selectionStyleToolboxScope = null;
+    this.selectionStyleToolboxSignature = "";
     this.cardElements.clear();
     this.cardChromeScopes.clear();
     this.cardConnectorScopes.clear();
@@ -5642,6 +6860,12 @@ function isEditableTarget(target) {
   const isTextInput = win ? target.instanceOf(win.HTMLInputElement) || target.instanceOf(win.HTMLTextAreaElement) : false;
   return isTextInput || target.isContentEditable || Boolean(target.closest(".cm-editor, .markdown-source-view"));
 }
+function gridWeightMatches(settings, option) {
+  return canvasNumbersEqual(settings.gridMinorLineWidth, option.minorLineWidth) && canvasNumbersEqual(settings.gridMajorLineWidth, option.majorLineWidth);
+}
+function canvasNumbersEqual(left, right) {
+  return Math.abs(left - right) < 1e-3;
+}
 function clampCanvasNumber(value, min, max) {
   if (!Number.isFinite(value)) {
     return min;
@@ -5652,8 +6876,162 @@ function formatCanvasNumber(value) {
   return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
 }
 function colorInputValue(value, fallback) {
+  var _a;
+  return (_a = normalizedHexColor(value)) != null ? _a : fallback;
+}
+function colorEditorInputValue(host, value, themeColor, fallback) {
+  if (value === void 0) {
+    return fallback;
+  }
+  if (isThemeColorReference(value)) {
+    return resolvedCssColorHex(host, themeColor, fallback);
+  }
+  return colorInputValue(value != null ? value : "", fallback);
+}
+function colorTextInputValue(host, value, themeColor, fallback) {
+  var _a;
+  if (value === void 0) {
+    return "";
+  }
+  const trimmed = (_a = value == null ? void 0 : value.trim()) != null ? _a : "";
+  if (isThemeColorReference(value)) {
+    return resolvedCssColorHex(host, themeColor, fallback);
+  }
+  return trimmed;
+}
+function parsedColorTextInputValue(value) {
   const trimmed = value.trim();
-  return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed : fallback;
+  if (!trimmed || trimmed.toLowerCase() === "theme" || trimmed.toLowerCase() === "default") {
+    return null;
+  }
+  return isHexColor(trimmed) ? trimmed : void 0;
+}
+function isThemeColorReference(value) {
+  const trimmed = value == null ? void 0 : value.trim();
+  return !trimmed || trimmed === "default" || trimmed === "var(--background-primary)" || trimmed === "var(--interactive-accent)";
+}
+function isHexColor(value) {
+  return normalizedHexColor(value) !== null;
+}
+function colorPresetIsActive(activeValue, presetValue) {
+  if (presetValue === null) {
+    return isThemeColorReference(activeValue);
+  }
+  return normalizedHexColor(activeValue != null ? activeValue : "") === normalizedHexColor(presetValue);
+}
+function themeColorOption(options, fallback, value) {
+  var _a;
+  const option = options.find((candidate) => value === void 0 ? candidate.value === null : candidate.value === value);
+  return (_a = option == null ? void 0 : option.swatch) != null ? _a : fallback;
+}
+function resolvedCssColorHex(host, color, fallback) {
+  var _a, _b, _c, _d;
+  const trimmed = color.trim();
+  const hex = normalizedHexColor(trimmed);
+  if (hex) {
+    return hex;
+  }
+  const computedValue = (_a = computedCssColor(host, trimmed)) != null ? _a : trimmed;
+  return (_d = (_c = (_b = normalizedHexColor(computedValue)) != null ? _b : rgbColorToHex(computedValue)) != null ? _c : colorFunctionToHex(computedValue)) != null ? _d : fallback;
+}
+function computedCssColor(host, color) {
+  const win = host.ownerDocument.defaultView;
+  if (!win) {
+    return null;
+  }
+  const probe = host.createSpan({ cls: "whiteboard-color-resolver" });
+  probe.style.setProperty("color", color);
+  try {
+    return win.getComputedStyle(probe).color.trim();
+  } finally {
+    probe.remove();
+  }
+}
+function normalizedHexColor(value) {
+  const trimmed = value.trim();
+  const shortMatch = /^#([0-9a-fA-F]{3})$/.exec(trimmed);
+  if (shortMatch) {
+    return `#${Array.from(shortMatch[1]).map((char) => `${char}${char}`).join("")}`.toLowerCase();
+  }
+  return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed.toLowerCase() : null;
+}
+function rgbColorToHex(value) {
+  const match = /^rgba?\((.+)\)$/i.exec(value.trim());
+  if (!match) {
+    return null;
+  }
+  const channels = match[1].split("/")[0].trim().split(/[,\s]+/).filter(Boolean);
+  if (channels.length < 3) {
+    return null;
+  }
+  const [red, green, blue] = channels.slice(0, 3).map((channel) => Math.round(clampCanvasNumber(Number.parseFloat(channel), 0, 255)));
+  if (!Number.isFinite(red) || !Number.isFinite(green) || !Number.isFinite(blue)) {
+    return null;
+  }
+  return `#${[red, green, blue].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
+}
+function colorFunctionToHex(value) {
+  const match = /^color\(srgb\s+([^)]+)\)$/i.exec(value.trim());
+  if (!match) {
+    return null;
+  }
+  const channels = match[1].split("/")[0].trim().split(/\s+/).filter(Boolean);
+  if (channels.length < 3) {
+    return null;
+  }
+  const [red, green, blue] = channels.slice(0, 3).map((channel) => Math.round(clampCanvasNumber(Number.parseFloat(channel), 0, 1) * 255));
+  if (!Number.isFinite(red) || !Number.isFinite(green) || !Number.isFinite(blue)) {
+    return null;
+  }
+  return `#${[red, green, blue].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
+}
+function commonValue(values) {
+  if (values.length === 0) {
+    return void 0;
+  }
+  const firstValue = values[0];
+  return values.every((value) => value === firstValue) ? firstValue : void 0;
+}
+function strokeWidthLabel(width) {
+  if (width === 0.5) {
+    return "Extra thin";
+  }
+  if (width === 1) {
+    return "Thin";
+  }
+  if (width === 2) {
+    return "Medium";
+  }
+  if (width === 4) {
+    return "Thick";
+  }
+  return `${width}px`;
+}
+function strokeStyleValue(value) {
+  return value === "solid" || value === "dashed" || value === "dotted" ? value : DEFAULT_STROKE_STYLE;
+}
+function edgeArrowheadValue2(value) {
+  if (value === "arrow" || value === "triangle" || value === "triangle-outline" || value === "none") {
+    return value;
+  }
+  return "none";
+}
+function edgeArrowheadIcon(arrowhead, endpoint) {
+  if (arrowhead === "arrow" || arrowhead === "triangle" || arrowhead === "triangle-outline") {
+    return endpoint === "from" ? "arrow-left" : "arrow-right";
+  }
+  return "x";
+}
+function setsEqual(left, right) {
+  if (left.size !== right.size) {
+    return false;
+  }
+  for (const value of left) {
+    if (!right.has(value)) {
+      return false;
+    }
+  }
+  return true;
 }
 function createSvgElement(owner, tag) {
   return owner.ownerDocument.createElementNS("http://www.w3.org/2000/svg", tag);

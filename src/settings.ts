@@ -198,8 +198,8 @@ export class WhiteboardSettingTab extends PluginSettingTab {
       .setName("Grid style")
       .addDropdown((dropdown) => {
         dropdown
-          .addOption("lines", "Lines")
-          .addOption("dots", "Dots")
+          .addOption("lines", "Grid")
+          .addOption("dots", "Dot")
           .setValue(this.host.settings.gridStyle)
           .onChange(async (value) => {
             this.host.settings.gridStyle = value as GridStyle;

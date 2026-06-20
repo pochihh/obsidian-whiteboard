@@ -1,6 +1,6 @@
 # Data Model and Storage
 
-Implementation status updated: 2026-06-14
+Implementation status updated: 2026-06-19
 
 ## Folder Model
 
@@ -90,6 +90,13 @@ grid:
   size: 24
   snap: true
   show: true
+  style: dot
+  line_width: 1
+  major_line_width: 1.5
+  major_every: 5
+  hide_small_below_zoom: 0.55
+  canvas_color: "#153e75"
+  color: "#9dd6ff"
 default_card:
   width: 360
   height: 240
@@ -130,6 +137,10 @@ Layout block:
       "width": 360,
       "height": 240,
       "color": "yellow",
+      "fillColor": "#df7b7b",
+      "strokeColor": "#e03131",
+      "strokeWidth": 1,
+      "strokeStyle": "solid",
       "z": 1,
       "mode": "live-preview"
     }
@@ -140,8 +151,12 @@ Layout block:
       "from": "wb-card-main-question-a1b2c3",
       "to": "wb-card-concept-a-c3d4e5",
       "label": "expands into",
-      "fromArrow": false,
-      "toArrow": true,
+      "fromArrowhead": "none",
+      "toArrowhead": "arrow",
+      "style": "solid",
+      "color": "#e03131",
+      "strokeWidth": 2,
+      "labelSize": "medium",
       "graphMode": "whiteboard-only"
     }
   ],
@@ -179,6 +194,10 @@ interface WhiteboardCard {
   width?: number;
   height?: number;
   color?: CardColor;
+  fillColor?: string;
+  strokeWidth?: number;
+  strokeColor?: string;
+  strokeStyle?: "solid" | "dashed" | "dotted";
   mode?: "live-preview" | "source" | "preview";
   collapsed?: boolean;
   showTitle?: boolean;
@@ -192,10 +211,12 @@ interface WhiteboardEdge {
   fromSide?: "top" | "right" | "bottom" | "left" | "auto";
   toSide?: "top" | "right" | "bottom" | "left" | "auto";
   label?: string;
-  fromArrow?: boolean;
-  toArrow?: boolean;
+  fromArrowhead?: "none" | "arrow" | "triangle" | "triangle-outline";
+  toArrowhead?: "none" | "arrow" | "triangle" | "triangle-outline";
   style?: "solid" | "dashed" | "dotted";
   color?: string;
+  strokeWidth?: number;
+  labelSize?: "small" | "medium" | "large" | "xlarge";
   graphMode?: "whiteboard-only" | "source-note-link";
 }
 ```
@@ -205,11 +226,19 @@ Legacy `mode: "preview"` values are coerced to Live Preview at runtime.
 Edge endpoint semantics:
 
 - `from` and `to` identify stable endpoints and serialization order. They do not define a semantic direction.
-- `fromArrow` controls whether the edge shows an arrowhead pointing into the `from` card.
-- `toArrow` controls whether the edge shows an arrowhead pointing into the `to` card.
-- No arrows means undirected. One arrow visually marks that endpoint as the destination. Two arrows means bidirectional.
-- Legacy `directed: true` edge values should migrate to `fromArrow: false` and `toArrow: true`.
-- Legacy `directed: false` edge values should migrate to both endpoint arrows hidden.
+- `fromArrowhead` controls the arrowhead type pointing into the `from` card.
+- `toArrowhead` controls the arrowhead type pointing into the `to` card.
+- `none` means no endpoint arrowhead. `arrow`, `triangle`, and `triangle-outline` are visual endpoint arrowhead styles.
+- A single non-`none` endpoint visually marks that end as the destination. Matching non-`none` arrowheads at both endpoints create a bidirectional edge.
+- Legacy `directed: true` edge values migrate to `fromArrowhead: "none"` and `toArrowhead: "arrow"`.
+- Legacy `directed: false` edge values migrate to both endpoint arrowheads set to `"none"`.
+
+Style persistence:
+
+- Card fill/stroke values are board-instance overrides in `.whiteboard.md`.
+- Edge color, stroke width, stroke style, label size, and arrowhead types are board-instance edge fields.
+- Canvas color, grid color, grid style, spacing, major interval, line/dot width, and fine-grid visibility are board settings.
+- Note frontmatter defaults are still limited to reusable card size and preset card color.
 
 ## Persistence Rule
 

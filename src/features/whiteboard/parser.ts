@@ -3,6 +3,8 @@ import type {
   AutoIncludeMode,
   BoardSettings,
   CardColor,
+  EdgeArrowhead,
+  EdgeLabelSize,
   GridStyle,
   ViewportState,
   WhiteboardCard,
@@ -50,6 +52,8 @@ type LayoutEdgeState = Partial<WhiteboardEdge> & {
   from: string;
   to: string;
   directed?: boolean;
+  fromArrow?: boolean;
+  toArrow?: boolean;
 };
 
 export function createEmptyWhiteboardContent(filePath: string, settings: WhiteboardPluginSettings): string {
@@ -186,7 +190,7 @@ function boardSettingsToFrontmatter(settings: BoardSettings): Record<string, unk
       major_every: settings.gridMajorEvery,
       line_width: settings.gridMinorLineWidth,
       major_line_width: settings.gridMajorLineWidth,
-      style: settings.gridStyle,
+      style: settings.gridStyle === "lines" ? "grid" : "dot",
       hide_small_below_zoom: settings.gridMinorMinZoom,
       canvas_color: settings.canvasColor,
       color: settings.gridColor,
@@ -348,8 +352,8 @@ function reconcileEdges(markdownConnections: MarkdownConnection[] | null, layout
         id: makeEdgeId(from.id, to.id, existingIds),
         from: from.id,
         to: to.id,
-        fromArrow: false,
-        toArrow: true,
+        fromArrowhead: "none" as const,
+        toArrowhead: "arrow" as const,
         graphMode: "whiteboard-only" as const
       }),
       label: connection.label
@@ -393,6 +397,10 @@ function serializeLayoutBlock(model: WhiteboardModel): string {
       width: card.width,
       height: card.height,
       color: card.color,
+      fillColor: card.fillColor,
+      strokeWidth: card.strokeWidth,
+      strokeColor: card.strokeColor,
+      strokeStyle: card.strokeStyle,
       mode: card.mode,
       z: card.z,
       collapsed: card.collapsed,
@@ -466,10 +474,27 @@ function normalizeLayoutEdge(edge: LayoutEdgeState, existingIds?: Set<string>): 
   const id = edge.id || makeEdgeId(edge.from, edge.to, existingIds ?? new Set<string>());
   existingIds?.add(id);
 
+  const explicitFromArrowhead = edgeArrowheadValue(edge.fromArrowhead);
+  const explicitToArrowhead = edgeArrowheadValue(edge.toArrowhead);
+  const hasEndpointArrowheadState = explicitFromArrowhead !== undefined || explicitToArrowhead !== undefined;
   const hasEndpointArrowState = typeof edge.fromArrow === "boolean" || typeof edge.toArrow === "boolean";
   const legacyDirected = edge.directed !== false;
-  const fromArrow = typeof edge.fromArrow === "boolean" ? edge.fromArrow : false;
-  const toArrow = typeof edge.toArrow === "boolean" ? edge.toArrow : hasEndpointArrowState ? false : legacyDirected;
+  const fromArrowhead =
+    explicitFromArrowhead ??
+    (hasEndpointArrowheadState
+      ? "none"
+      : typeof edge.fromArrow === "boolean"
+        ? booleanArrowhead(edge.fromArrow)
+        : "none");
+  const toArrowhead =
+    explicitToArrowhead ??
+    (hasEndpointArrowheadState
+      ? "none"
+      : typeof edge.toArrow === "boolean"
+        ? booleanArrowhead(edge.toArrow)
+        : hasEndpointArrowState
+          ? "none"
+          : booleanArrowhead(legacyDirected));
   return {
     id,
     from: edge.from,
@@ -477,12 +502,26 @@ function normalizeLayoutEdge(edge: LayoutEdgeState, existingIds?: Set<string>): 
     fromSide: connectionSideValue(edge.fromSide),
     toSide: connectionSideValue(edge.toSide),
     label: typeof edge.label === "string" ? edge.label : undefined,
-    fromArrow,
-    toArrow,
+    fromArrowhead,
+    toArrowhead,
     style: edge.style === "dashed" || edge.style === "dotted" || edge.style === "solid" ? edge.style : undefined,
     color: typeof edge.color === "string" ? edge.color : undefined,
+    strokeWidth: optionalNumberValue(edge.strokeWidth),
+    labelSize: edgeLabelSizeValue(edge.labelSize),
     graphMode: edge.graphMode ?? "whiteboard-only"
   };
+}
+
+function edgeArrowheadValue(value: unknown): EdgeArrowhead | undefined {
+  return value === "none" || value === "arrow" || value === "triangle" || value === "triangle-outline" ? value : undefined;
+}
+
+function booleanArrowhead(enabled: boolean): EdgeArrowhead {
+  return enabled ? "arrow" : "none";
+}
+
+function edgeLabelSizeValue(value: unknown): EdgeLabelSize | undefined {
+  return value === "small" || value === "medium" || value === "large" || value === "xlarge" ? value : undefined;
 }
 
 function connectionSideValue(value: unknown): WhiteboardEdge["fromSide"] {
@@ -498,6 +537,11 @@ function numberValue(value: unknown, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+function optionalNumberValue(value: unknown): number | undefined {
+  const parsed = typeof value === "number" ? value : Number.parseFloat(String(value));
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
 function booleanValue(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
 }
@@ -511,7 +555,13 @@ function cssColorValue(value: unknown, fallback: string): string {
 }
 
 function gridStyleValue(value: unknown, fallback: GridStyle): GridStyle {
-  return value === "lines" || value === "dots" ? value : fallback;
+  if (value === "grid" || value === "lines") {
+    return "lines";
+  }
+  if (value === "dot" || value === "dots") {
+    return "dots";
+  }
+  return fallback;
 }
 
 function clampNumber(value: number, min: number, max: number): number {
@@ -525,7 +575,8 @@ function cardColorValue(value: unknown, fallback: CardColor): CardColor {
     value === "green" ||
     value === "blue" ||
     value === "red" ||
-    value === "purple"
+    value === "purple" ||
+    value === "gray"
   ) {
     return value;
   }

@@ -1,6 +1,6 @@
 # UX and Commands
 
-Implementation status updated: 2026-06-14
+Implementation status updated: 2026-06-19
 
 ## Opening Whiteboards
 
@@ -68,12 +68,15 @@ Implemented:
 - Single click selects a card.
 - Cmd/Ctrl-click toggles a card in the current selection.
 - Shift-click adds a card to the current selection.
-- Drag-select selects cards in a rectangle.
-- Shift-drag-select adds region cards to the current selection.
+- Click an edge path or label selects an edge.
+- Cmd/Ctrl-click toggles cards or edges in the current selection.
+- Shift-click adds cards or edges to the current selection.
+- Drag-select selects cards and edges in a rectangle.
+- Shift-drag-select adds region cards and edges to the current selection.
 - Drag selected cards to move them together.
 - Resize from edge and corner handles.
 - A larger bottom-right resize affordance appears inside the card.
-- Delete removes selected cards.
+- Delete removes selected cards and explicit edges.
 - Empty created notes are moved to trash when their card is deleted.
 
 Current visual decision:
@@ -107,6 +110,21 @@ Keyboard:
 - Cmd/Ctrl + `0` zooms to 100%.
 - Cmd/Ctrl + `1` zooms to fit.
 
+Floating toolbar:
+
+- Bottom-right status shows the number of cards.
+- Zoom to fit, snap, mention edges, and canvas settings are available from the bottom-right toolbar.
+- Grid display is configured inside canvas settings instead of as a top-level toolbar button.
+
+Canvas settings:
+
+- Canvas settings open from the bottom-right gear.
+- Grid style can be `None`, `Grid`, or `Dot`.
+- Canvas color and grid color use compact presets plus a custom color input.
+- Grid mode exposes spacing, major interval, line width, and fine-grid visibility.
+- Dot mode exposes dot spacing, major interval, dot size, and fine-dot visibility.
+- Snap is a movement/resize behavior only; toggling it does not reflow existing cards.
+
 ## Edges and Mentions
 
 Implemented:
@@ -123,25 +141,44 @@ Implemented:
 - `Esc`, empty-canvas click, or right-click cancels a pending connection.
 - Newly created edges select the involved cards.
 - Click an edge path or label to select the edge.
+- Cmd/Ctrl-click toggles an edge in a mixed card/edge selection.
+- Shift-click adds an edge to the current selection.
 - A selected edge shows endpoint handles and a center label affordance.
 - Click the center label affordance to edit inline.
 - Empty labels render as a small center affordance only while selected.
+- Edge labels render as text over a masked cutout in the edge line.
+- Edge label edit mode previews the same cutout layout as the final label.
 - Drag either endpoint handle to another card or anchor to reconnect it.
-- Selected edges show a floating toolbox near the edge midpoint.
-- The toolbox controls edge color and each endpoint's arrow visibility.
-- Endpoint handles are for dragging/reconnecting; arrow state is configured in the toolbox.
+- Selected edges can be styled from the bottom-left style toolbox.
+- The style toolbox controls edge color, stroke style, stroke width, label size, and each endpoint's arrowhead type.
+- Endpoint handles are for dragging/reconnecting; arrowhead state is configured in the toolbox.
 - Right-click the edge path or label opens edge actions such as edit label and delete.
-- Delete removes the selected edge.
+- Delete removes selected explicit edges.
 
 Arrow model:
 
 - Edges do not store a semantic direction.
-- Each endpoint independently stores whether an arrowhead is visible.
-- An endpoint arrow always points from the edge into that endpoint's card.
-- Showing only one endpoint arrow visually marks that end as the destination.
-- Showing neither endpoint creates an undirected edge.
-- Showing both endpoint arrows creates a bidirectional edge.
-- Arrow editing happens in the selected-edge toolbox, not through a global edge direction toggle.
+- Each endpoint independently stores an arrowhead type: `none`, `arrow`, `triangle`, or `triangle-outline`.
+- A non-`none` endpoint arrowhead always points from the edge into that endpoint's card.
+- Showing only one endpoint arrowhead visually marks that end as the destination.
+- Showing `none` at both endpoints creates an undirected edge.
+- Showing non-`none` arrowheads at both endpoints creates a bidirectional edge.
+- Arrowhead editing happens in the selected-edge toolbox, not through a global edge direction toggle.
+
+## Style Toolbox
+
+Current behavior:
+
+- Selecting cards, edges, or a mixed card/edge selection shows the style toolbox at the bottom left.
+- Shared stroke controls apply to both selected cards and selected edges.
+- If a mixed selection has different values for one property, no option is selected until the user assigns a new value.
+- Stroke color uses theme color plus color presets and a custom color input.
+- Stroke style supports `None`, `Solid`, `Dashed`, and `Dotted`.
+- Stroke width supports `Extra thin`, `Thin`, `Medium`, and `Thick`.
+- Edge-only controls include endpoint arrowhead type and label font size.
+- Card-only controls include fill color.
+- Card fill uses theme/default plus six color presets and a custom color input.
+- Whiteboard-owned tooltips are based on the specific hovered control, not group labels.
 
 Not implemented yet:
 
@@ -180,7 +217,7 @@ Current placement:
 Canvas menu:
 
 - Opens only on empty canvas when no cards are selected.
-- Contains `New note card`, `Add existing note`, `New sub-whiteboard`, and `Auto-add notes from folder`.
+- Contains `New note card`, `Add existing note`, `New sub-whiteboard`, and `Import all notes from current folder`.
 
 Single-card menu:
 
@@ -246,6 +283,11 @@ Current settings UI:
 - Show backing file on hover.
 - New card default heading.
 - Grid size.
+- Grid style.
+- Minor and major grid line width.
+- Fine-grid visibility threshold.
+- Canvas color.
+- Grid color.
 - Show grid.
 - Snap to grid.
 - Auto-include folder notes.

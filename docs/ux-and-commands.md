@@ -178,6 +178,9 @@ Current behavior:
 - Edge-only controls include endpoint arrowhead type and label font size.
 - Card-only controls include fill color.
 - Card fill uses theme/default plus six color presets and a custom color input.
+- Card resize, fill, and stroke edits stay as board-instance overrides.
+- `Set card style as default` writes current card width, height, fill color hash, stroke width, stroke color hash, and stroke style to the note's `whiteboard_card` frontmatter.
+- `Fit card to content` grows a single note card vertically until its content no longer needs internal scrolling.
 - Whiteboard-owned tooltips are based on the specific hovered control, not group labels.
 
 Not implemented yet:
@@ -222,7 +225,7 @@ Canvas menu:
 Single-card menu:
 
 - Opens from the card `...` button.
-- Contains open note/whiteboard, Live Preview, Source mode, delete, and a future placeholder.
+- Contains open note/whiteboard, Live Preview, Source mode, fit card to content, set card style as default, delete, and a future placeholder.
 
 Multi-card menu:
 

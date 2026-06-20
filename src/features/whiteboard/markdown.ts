@@ -1,5 +1,5 @@
 import { parseYaml } from "obsidian";
-import type { CardColor, NoteCardDefaults, NoteDocument } from "../../types";
+import type { CardColor, NoteCardDefaults, NoteDocument, StrokeStyle } from "../../types";
 
 export interface FrontmatterSplit {
   frontmatter: Record<string, unknown>;
@@ -83,10 +83,15 @@ export function parseNoteDefaults(frontmatter: Record<string, unknown>): NoteCar
   }
 
   const defaults = raw as Record<string, unknown>;
+  const color = toCardColor(defaults.color);
   return {
     width: toPositiveNumber(defaults.width),
     height: toPositiveNumber(defaults.height),
-    color: toCardColor(defaults.color)
+    color,
+    fillColor: color ? undefined : toCssColor(defaults.color),
+    strokeWidth: toNonNegativeNumber(defaults.strokeWidth ?? defaults.stroke_width),
+    strokeColor: toCssColor(defaults.strokeColor ?? defaults.stroke_color),
+    strokeStyle: toStrokeStyle(defaults.strokeStyle ?? defaults.stroke_style)
   };
 }
 
@@ -102,8 +107,29 @@ function toCardColor(value: unknown): CardColor | undefined {
     value === "green" ||
     value === "blue" ||
     value === "red" ||
-    value === "purple"
+    value === "purple" ||
+    value === "gray"
   ) {
+    return value;
+  }
+  return undefined;
+}
+
+function toNonNegativeNumber(value: unknown): number | undefined {
+  const numberValue = typeof value === "number" ? value : Number.parseFloat(String(value));
+  return Number.isFinite(numberValue) && numberValue >= 0 ? numberValue : undefined;
+}
+
+function toCssColor(value: unknown): string | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+function toStrokeStyle(value: unknown): StrokeStyle | undefined {
+  if (value === "solid" || value === "dashed" || value === "dotted") {
     return value;
   }
   return undefined;

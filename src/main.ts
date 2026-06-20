@@ -80,6 +80,10 @@ export default class WhiteboardPlugin extends Plugin {
               return next.apply(this, [state, ...rest]);
             }
 
+            if (plugin.getWhiteboardLeafMode(this, filePath) === "markdown") {
+              return next.apply(this, [state, ...rest]);
+            }
+
             if (plugin.leafShowsWhiteboardFile(this, filePath)) {
               plugin.whiteboardLeafModes[plugin.leafModeKey(this, filePath)] = "whiteboard";
               if (state.active) {

@@ -54,9 +54,12 @@ Optional reusable note defaults:
 ```yaml
 ---
 whiteboard_card:
-  color: yellow
+  color: "#df7b7b"
   width: 360
   height: 240
+  strokeWidth: 1
+  strokeColor: "#e03131"
+  strokeStyle: solid
 ---
 ```
 
@@ -73,10 +76,9 @@ Rules:
 
 - Position, z-order, explicit edges, edge labels, viewport, and grid state always live in `.whiteboard.md`.
 - Card creation does not write note frontmatter.
-- First resize writes note width/height defaults only if the note has no reusable size default yet.
-- First color change writes note color default only if the note has no reusable color default yet.
-- After a note default exists, later resize/color changes write board-instance overrides by default.
-- Future UI should offer `Set as note default` and `Clear board override`.
+- Resize, fill, and stroke changes are board-instance overrides by default.
+- `Set card style as default` writes the current card width, height, fill color hash, stroke width, stroke color hash, and stroke style into the note's `whiteboard_card` frontmatter.
+- Future UI should offer `Clear board override`.
 
 ## Markdown Format
 
@@ -236,9 +238,10 @@ Edge endpoint semantics:
 Style persistence:
 
 - Card fill/stroke values are board-instance overrides in `.whiteboard.md`.
+- `Set card style as default` can promote a card's current width, height, fill hash, stroke width, stroke color hash, and stroke style into reusable note frontmatter defaults.
 - Edge color, stroke width, stroke style, label size, and arrowhead types are board-instance edge fields.
 - Canvas color, grid color, grid style, spacing, major interval, line/dot width, and fine-grid visibility are board settings.
-- Note frontmatter defaults are still limited to reusable card size and preset card color.
+- Note frontmatter defaults are reusable card size and style defaults. Legacy preset card colors such as `yellow` still parse, but new saved defaults use a concrete color hash.
 
 ## Persistence Rule
 

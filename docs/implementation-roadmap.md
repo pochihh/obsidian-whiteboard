@@ -111,6 +111,8 @@ Future performance strategy:
 - Multi-select for cards and edges, including mixed card/edge selections.
 - Bottom-left style toolbox for card and edge styling.
 - Card stroke and fill styling.
+- Single-card fit-to-content action.
+- Explicit note-default action for card width, height, fill hash, stroke color hash, stroke width, and stroke style.
 - Edge stroke color, stroke style, stroke width, label size, and arrowhead type styling.
 - Bottom-right floating toolbar and canvas settings panel.
 - Board-level canvas color, grid color, grid/dot style, spacing, major interval, line/dot size, and fine-grid visibility.
@@ -125,7 +127,7 @@ Future performance strategy:
 4. Add commands for mentioned notes, linked notes, and backlinks.
 5. Add promote-mention-edge behavior.
 6. Add alignment and tidy commands.
-7. Add card style actions for reusable note defaults and board overrides.
+7. Add board override cleanup for reusable note defaults.
 8. Performance-test larger boards.
 
 ## Milestones
@@ -228,6 +230,8 @@ Implemented:
 
 - Card color controls.
 - Card fill and stroke controls.
+- Fit card to content.
+- Set card style as default for size, fill hash, stroke color hash, stroke width, and stroke style.
 - Edge color, stroke, arrowhead, and label-size controls.
 - Shared card/edge style toolbox.
 - Canvas appearance and grid settings panel.
@@ -241,7 +245,7 @@ Planned:
 - Manual QA pass for the new style and canvas controls.
 - Alignment commands.
 - Tidy selection.
-- Card style default/override actions.
+- Board override cleanup actions.
 - Syntax review for future JSON Canvas import/export.
 - Performance pass.
 

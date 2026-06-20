@@ -84,6 +84,10 @@ export interface NoteCardDefaults {
   width?: number;
   height?: number;
   color?: CardColor;
+  fillColor?: string;
+  strokeWidth?: number;
+  strokeColor?: string;
+  strokeStyle?: StrokeStyle;
 }
 
 export interface NoteDocument {

@@ -878,14 +878,7 @@ export class WhiteboardView extends FileView {
     }
     for (const card of this.selectedCards()) {
       card.fillColor = undefined;
-      const note = card.path ? this.notes.get(card.path) : undefined;
-      if (card.type === "note" && card.path && note && !note.defaults.color) {
-        await this.updateNoteCardDefaults(card.path, { color });
-        card.color = undefined;
-        await this.reloadNote(card.path);
-      } else {
-        card.color = color;
-      }
+      card.color = color;
       this.applyCardBox(card);
     }
     await this.saveBoardNow();
@@ -944,6 +937,7 @@ export class WhiteboardView extends FileView {
     scope.registerDomEvent(toolbar, "contextmenu", (event) => event.stopPropagation());
     const status = toolbar.createDiv({ cls: "whiteboard-floating-toolbar-status" });
     status.setText(`${this.model.cards.length} cards`);
+    this.renderFloatingToolbarZoomControls(scope, toolbar);
     this.addToolbarButton(scope, toolbar, "maximize", "Zoom to fit", () => this.zoomToFit());
     this.addToolbarButton(scope, toolbar, "magnet", "Toggle snap", () => this.toggleSnap(), {
       action: "snap",
@@ -956,6 +950,72 @@ export class WhiteboardView extends FileView {
     this.canvasSettingsButtonEl = this.addToolbarButton(scope, toolbar, "settings", "Canvas settings", () => this.toggleCanvasSettingsPanel(scope, root), {
       action: "canvas-settings"
     });
+  }
+
+  private renderFloatingToolbarZoomControls(scope: Component, toolbar: HTMLElement): void {
+    const controls = toolbar.createDiv({ cls: "whiteboard-floating-toolbar-zoom" });
+    this.addToolbarTextButton(scope, controls, "-", "Zoom out", () => this.zoomAtViewportCenter(this.viewportZoom() / 1.1));
+    const zoomInput = controls.createEl("input", {
+      cls: "whiteboard-floating-toolbar-zoom-input",
+      attr: {
+        type: "text",
+        value: this.zoomPercentLabel(),
+        inputmode: "decimal",
+        spellcheck: "false",
+        "aria-label": "Zoom percentage"
+      }
+    });
+    const resetZoomInput = () => {
+      zoomInput.value = this.zoomPercentLabel();
+    };
+    const commitZoomInput = () => {
+      const zoom = this.parseZoomPercentInput(zoomInput.value);
+      if (zoom === null) {
+        resetZoomInput();
+        return;
+      }
+      this.zoomAtViewportCenter(zoom);
+      resetZoomInput();
+    };
+    scope.registerDomEvent(zoomInput, "focus", () => {
+      zoomInput.select();
+    });
+    scope.registerDomEvent(zoomInput, "keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        commitZoomInput();
+        zoomInput.blur();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        resetZoomInput();
+        zoomInput.blur();
+      }
+    });
+    scope.registerDomEvent(zoomInput, "blur", () => {
+      commitZoomInput();
+    });
+    this.addToolbarTextButton(scope, controls, "+", "Zoom in", () => this.zoomAtViewportCenter(this.viewportZoom() * 1.1));
+  }
+
+  private addToolbarTextButton(
+    scope: Component,
+    parent: HTMLElement,
+    text: string,
+    label: string,
+    callback: () => void | Promise<void>
+  ): HTMLButtonElement {
+    const button = parent.createEl("button", {
+      cls: "clickable-icon whiteboard-toolbar-button whiteboard-toolbar-text-button",
+      text,
+      attr: {
+        type: "button",
+        "aria-label": label
+      }
+    });
+    scope.registerDomEvent(button, "click", () => {
+      void callback();
+    });
+    return button;
   }
 
   private addToolbarButton(
@@ -2251,7 +2311,7 @@ export class WhiteboardView extends FileView {
       return;
     }
 
-    scope.registerDomEvent(this.viewportEl, "wheel", (event) => this.handleWheel(event), { passive: false });
+    scope.registerDomEvent(this.viewportEl, "wheel", (event) => this.handleWheel(event), { capture: true, passive: false });
     scope.registerDomEvent(this.viewportEl, "pointerdown", (event) => this.handleViewportPointerDown(event));
     scope.registerDomEvent(this.viewportEl, "contextmenu", (event) => this.showContextMenu(event));
     scope.registerDomEvent(this.viewportEl, "dragenter", (event) => this.handleDragEnter(event));
@@ -2548,13 +2608,12 @@ export class WhiteboardView extends FileView {
       return;
     }
 
-    const target = event.target instanceof HTMLElement ? event.target : null;
-    const scrollable = target?.closest(".whiteboard-card-scroll");
-    if (scrollable instanceof HTMLElement && scrollable.scrollHeight > scrollable.clientHeight) {
+    if (this.shouldLetCardScroll(event)) {
       return;
     }
 
     event.preventDefault();
+    event.stopPropagation();
     if (event.ctrlKey || event.metaKey || this.looksLikeMouseWheel(event)) {
       this.pendingWheelZoomDelta += this.normalizedWheelDelta(event.deltaY, event.deltaMode);
       this.pendingWheelZoomPoint = { x: event.clientX, y: event.clientY };
@@ -2565,6 +2624,43 @@ export class WhiteboardView extends FileView {
     this.pendingWheelPan.x += this.normalizedWheelDelta(event.deltaX, event.deltaMode);
     this.pendingWheelPan.y += this.normalizedWheelDelta(event.deltaY, event.deltaMode);
     this.requestWheelFrame();
+  }
+
+  private shouldLetCardScroll(event: WheelEvent): boolean {
+    if (!this.viewportEl) {
+      return false;
+    }
+
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    const cardScrollRoot = target?.closest(".whiteboard-card-scroll");
+    if (!(cardScrollRoot instanceof HTMLElement)) {
+      return false;
+    }
+
+    for (let element: HTMLElement | null = target; element && element !== this.viewportEl; element = element.parentElement) {
+      if (!cardScrollRoot.contains(element)) {
+        continue;
+      }
+      if (this.canElementScrollForWheel(element, event)) {
+        return true;
+      }
+    }
+
+    return this.canElementScrollForWheel(cardScrollRoot, event);
+  }
+
+  private canElementScrollForWheel(element: HTMLElement, event: WheelEvent): boolean {
+    const deltaX = this.normalizedWheelDelta(event.deltaX, event.deltaMode);
+    const deltaY = this.normalizedWheelDelta(event.deltaY, event.deltaMode);
+    const canScrollY =
+      Math.abs(deltaY) > 0 &&
+      element.scrollHeight > element.clientHeight + 1 &&
+      (deltaY < 0 ? element.scrollTop > 0 : element.scrollTop + element.clientHeight < element.scrollHeight - 1);
+    const canScrollX =
+      Math.abs(deltaX) > 0 &&
+      element.scrollWidth > element.clientWidth + 1 &&
+      (deltaX < 0 ? element.scrollLeft > 0 : element.scrollLeft + element.clientWidth < element.scrollWidth - 1);
+    return canScrollX || canScrollY;
   }
 
   private handleViewportPointerDown(event: PointerEvent): void {
@@ -3178,6 +3274,17 @@ export class WhiteboardView extends FileView {
     });
     if (card.type === "note") {
       this.addModeMenuItems(menu, [card], card.id);
+      menu.addSeparator();
+      menu.addItem((item) => {
+        item.setTitle("Fit card to content").setIcon("maximize-2").onClick(() => {
+          void this.fitCardToContent(card);
+        });
+      });
+      menu.addItem((item) => {
+        item.setTitle("Set card style as default").setIcon("bookmark-check").onClick(() => {
+          void this.setCardStyleAsDefault(card);
+        });
+      });
     }
     menu.addItem((item) => {
       item.setTitle("Delete card").setIcon("trash-2").onClick(() => {
@@ -4671,24 +4778,130 @@ export class WhiteboardView extends FileView {
     };
   }
 
-  private async commitResize(card: WhiteboardCard): Promise<void> {
+  private async fitCardToContent(card: WhiteboardCard): Promise<void> {
     if (!this.model) {
+      return;
+    }
+    const cardEl = this.cardElements.get(card.id);
+    if (!cardEl) {
+      return;
+    }
+
+    const overflow = this.cardVerticalOverflow(cardEl);
+    if (overflow <= 1) {
+      new Notice("Card already fits its content.");
       return;
     }
 
     const size = this.resolveCardSize(card);
-    if (card.type === "note" && card.path) {
-      const note = this.notes.get(card.path);
-      if (note && (note.defaults.width === undefined || note.defaults.height === undefined)) {
-        await this.flushCardNote(card);
-        await this.updateNoteCardDefaults(card.path, {
-          width: size.width,
-          height: size.height
-        });
-        card.width = undefined;
-        card.height = undefined;
-        await this.reloadNote(card.path);
+    const nextHeight = this.expandHeightForGrid(size.height + overflow + 8);
+    if (nextHeight <= size.height) {
+      return;
+    }
+
+    card.height = nextHeight;
+    this.applyCardBox(card);
+    await this.saveBoardNow();
+    this.renderEdges();
+    this.applySelectionClasses();
+  }
+
+  private cardVerticalOverflow(cardEl: HTMLElement): number {
+    const candidates = cardEl.querySelectorAll<HTMLElement>(
+      ".whiteboard-card-scroll, .whiteboard-card-scroll .cm-scroller, .whiteboard-card-scroll .markdown-preview-view, .whiteboard-card-scroll .view-content"
+    );
+    let overflow = 0;
+    for (const element of Array.from(candidates)) {
+      if (element.clientHeight <= 0) {
+        continue;
       }
+      overflow = Math.max(overflow, element.scrollHeight - element.clientHeight);
+    }
+    return Math.ceil(Math.max(0, overflow));
+  }
+
+  private expandHeightForGrid(height: number): number {
+    if (!this.model?.settings.gridSnap) {
+      return Math.max(120, Math.ceil(height));
+    }
+    const gridSize = Math.max(1, this.model.settings.gridSize);
+    return Math.max(gridSize * 5, Math.ceil(height / gridSize) * gridSize);
+  }
+
+  private async setCardStyleAsDefault(card: WhiteboardCard): Promise<void> {
+    if (card.type !== "note" || !card.path) {
+      return;
+    }
+
+    await this.flushCardNote(card);
+    const size = this.resolveCardSize(card);
+    const defaults: {
+      width: number;
+      height: number;
+      color: string;
+      strokeWidth: number;
+      strokeColor: string;
+      strokeStyle: StrokeStyle;
+    } = {
+      width: Math.round(size.width),
+      height: Math.round(size.height),
+      color: this.cardFillColorHash(card),
+      strokeWidth: this.resolveCardStrokeWidth(card),
+      strokeColor: this.cardStrokeColorHash(card),
+      strokeStyle: this.resolveCardStrokeStyle(card)
+    };
+
+    await this.updateNoteCardDefaults(card.path, defaults);
+    card.width = undefined;
+    card.height = undefined;
+    card.color = undefined;
+    card.fillColor = undefined;
+    card.strokeWidth = undefined;
+    card.strokeColor = undefined;
+    card.strokeStyle = undefined;
+    await this.reloadNote(card.path);
+    await this.saveBoardNow();
+    this.applyCardBox(card);
+    this.renderEdges();
+    this.applySelectionClasses();
+    new Notice("Saved card size, color, and stroke as note defaults.");
+  }
+
+  private cardFillColorHash(card: WhiteboardCard): string {
+    const element = this.cardElements.get(card.id);
+    const win = element?.ownerDocument.defaultView;
+    const renderedColor = element && win ? win.getComputedStyle(element).backgroundColor.trim() : "";
+    const renderedHex = normalizedHexColor(renderedColor) ?? rgbColorToHex(renderedColor) ?? colorFunctionToHex(renderedColor);
+    if (renderedHex) {
+      return renderedHex;
+    }
+
+    const fillColor = this.resolveCardFillColor(card);
+    if (fillColor) {
+      return resolvedCssColorHex(this.contentEl, fillColor, "#ffffff");
+    }
+
+    const presetColor = this.cardPresetColorValue(this.resolveCardColor(card));
+    return resolvedCssColorHex(this.contentEl, presetColor ?? "var(--background-primary)", "#ffffff");
+  }
+
+  private cardStrokeColorHash(card: WhiteboardCard): string {
+    if (this.resolveCardStrokeWidth(card) > 0) {
+      const element = this.cardElements.get(card.id);
+      const win = element?.ownerDocument.defaultView;
+      const renderedColor = element && win ? win.getComputedStyle(element).borderTopColor.trim() : "";
+      const renderedHex = normalizedHexColor(renderedColor) ?? rgbColorToHex(renderedColor) ?? colorFunctionToHex(renderedColor);
+      if (renderedHex) {
+        return renderedHex;
+      }
+    }
+
+    return resolvedCssColorHex(this.contentEl, this.resolveCardStrokeColor(card) || "var(--interactive-accent)", "#000000");
+  }
+
+  private async commitResize(card: WhiteboardCard): Promise<void> {
+    if (!this.model) {
+      return;
     }
 
     await this.saveBoardNow();
@@ -4813,7 +5026,17 @@ export class WhiteboardView extends FileView {
     );
   }
 
-  private async updateNoteCardDefaults(path: string, defaults: { width?: number; height?: number; color?: CardColor }): Promise<void> {
+  private async updateNoteCardDefaults(
+    path: string,
+    defaults: {
+      width?: number;
+      height?: number;
+      color?: string;
+      strokeWidth?: number;
+      strokeColor?: string;
+      strokeStyle?: StrokeStyle;
+    }
+  ): Promise<void> {
     const file = getFile(this.app, path);
     if (!file) {
       return;
@@ -5391,6 +5614,7 @@ export class WhiteboardView extends FileView {
     this.applyEdgeLabelScale();
     this.updateEdgeOverlayPositions();
     this.updateEdgeToolboxPosition();
+    this.updateToolbarControls();
   }
 
   private applyEdgeViewport(): void {
@@ -5436,7 +5660,7 @@ export class WhiteboardView extends FileView {
     element.style.setProperty("--whiteboard-card-z", String(card.z));
     element.setAttr("data-color", this.resolveCardColor(card));
     const strokeWidth = this.resolveCardStrokeWidth(card);
-    const fillColor = card.fillColor?.trim();
+    const fillColor = this.resolveCardFillColor(card);
     if (fillColor) {
       element.setAttr("data-color", "custom");
       element.style.setProperty("--whiteboard-card-fill-color", fillColor);
@@ -5445,7 +5669,7 @@ export class WhiteboardView extends FileView {
     }
     if (strokeWidth > 0) {
       element.style.setProperty("--whiteboard-card-stroke-width", `${strokeWidth}px`);
-      element.style.setProperty("--whiteboard-card-stroke-color", card.strokeColor?.trim() || "var(--interactive-accent)");
+      element.style.setProperty("--whiteboard-card-stroke-color", this.resolveCardStrokeColor(card) || "var(--interactive-accent)");
       element.style.setProperty("--whiteboard-card-stroke-style", this.resolveCardStrokeStyle(card));
     } else {
       element.style.removeProperty("--whiteboard-card-stroke-width");
@@ -5472,12 +5696,22 @@ export class WhiteboardView extends FileView {
     return card.color ?? (card.path ? this.notes.get(card.path)?.defaults.color : undefined) ?? this.model.settings.defaultCardColor;
   }
 
+  private resolveCardFillColor(card: WhiteboardCard): string {
+    return card.fillColor?.trim() || (card.path ? this.notes.get(card.path)?.defaults.fillColor?.trim() : undefined) || "";
+  }
+
   private resolveCardStrokeWidth(card: WhiteboardCard): number {
-    return clampCanvasNumber(card.strokeWidth ?? 0, 0, 8);
+    const defaults = card.path ? this.notes.get(card.path)?.defaults : undefined;
+    return clampCanvasNumber(card.strokeWidth ?? defaults?.strokeWidth ?? 0, 0, 8);
+  }
+
+  private resolveCardStrokeColor(card: WhiteboardCard): string {
+    return card.strokeColor?.trim() || (card.path ? this.notes.get(card.path)?.defaults.strokeColor?.trim() : undefined) || "";
   }
 
   private resolveCardStrokeStyle(card: WhiteboardCard): StrokeStyle {
-    return strokeStyleValue(card.strokeStyle);
+    const defaults = card.path ? this.notes.get(card.path)?.defaults : undefined;
+    return strokeStyleValue(card.strokeStyle ?? defaults?.strokeStyle);
   }
 
   private resolveEdgeStrokeWidth(edge: RenderedEdge | WhiteboardEdge): number {
@@ -5621,7 +5855,15 @@ export class WhiteboardView extends FileView {
   }
 
   private commonCardFillPreset(cards: WhiteboardCard[]): CardColor | undefined {
-    if (cards.length === 0 || cards.some((card) => Boolean(card.fillColor?.trim()) && !isThemeColorReference(card.fillColor))) {
+    if (cards.length === 0) {
+      return undefined;
+    }
+    if (
+      cards.some((card) => {
+        const fillColor = this.resolveCardFillColor(card);
+        return Boolean(fillColor) && !isThemeColorReference(fillColor);
+      })
+    ) {
       return undefined;
     }
     const firstColor = this.resolveCardColor(cards[0]);
@@ -5629,7 +5871,7 @@ export class WhiteboardView extends FileView {
   }
 
   private cardFillInputValue(card: WhiteboardCard): string | null {
-    const customColor = card.fillColor?.trim();
+    const customColor = this.resolveCardFillColor(card);
     if (customColor) {
       return isThemeColorReference(customColor) ? null : customColor;
     }
@@ -5656,8 +5898,8 @@ export class WhiteboardView extends FileView {
     if (cards.length === 0) {
       return undefined;
     }
-    const firstColor = cards[0].strokeColor?.trim() || null;
-    return cards.every((card) => (card.strokeColor?.trim() || null) === firstColor) ? firstColor : undefined;
+    const firstColor = this.resolveCardStrokeColor(cards[0]) || null;
+    return cards.every((card) => (this.resolveCardStrokeColor(card) || null) === firstColor) ? firstColor : undefined;
   }
 
   private commonEdgeStrokeWidth(edges: WhiteboardEdge[]): number | null {
@@ -5686,7 +5928,7 @@ export class WhiteboardView extends FileView {
 
   private commonSelectionStrokeColor(cards: WhiteboardCard[], edges: WhiteboardEdge[]): string | null | undefined {
     const values = [
-      ...cards.map((card) => card.strokeColor?.trim() || null),
+      ...cards.map((card) => this.resolveCardStrokeColor(card) || null),
       ...edges.map((edge) => edge.color ?? null)
     ];
     return commonValue(values);
@@ -5868,6 +6110,10 @@ export class WhiteboardView extends FileView {
       return;
     }
     this.rootEl.querySelector(".whiteboard-floating-toolbar-status")?.setText(`${this.model.cards.length} cards`);
+    const zoomInput = this.rootEl.querySelector<HTMLInputElement>(".whiteboard-floating-toolbar-zoom-input");
+    if (zoomInput && zoomInput.ownerDocument.activeElement !== zoomInput) {
+      zoomInput.value = this.zoomPercentLabel();
+    }
     this.rootEl
       .querySelector<HTMLElement>('.whiteboard-toolbar-button[data-whiteboard-action="snap"]')
       ?.toggleClass("is-active", this.model.settings.gridSnap);
@@ -6063,6 +6309,22 @@ export class WhiteboardView extends FileView {
 
   private viewportZoom(): number {
     return Math.max(0.01, this.model?.viewport.zoom ?? 1);
+  }
+
+  private zoomPercentLabel(): string {
+    return `${Math.round(this.viewportZoom() * 100)}%`;
+  }
+
+  private parseZoomPercentInput(value: string): number | null {
+    const rawPercent = value.trim().replace(/%$/, "").trim();
+    if (!rawPercent) {
+      return null;
+    }
+    const percent = Number.parseFloat(rawPercent);
+    if (!Number.isFinite(percent) || percent <= 0) {
+      return null;
+    }
+    return Math.min(3, Math.max(0.2, percent / 100));
   }
 
   private worldToClientPoint(point: Point): Point {

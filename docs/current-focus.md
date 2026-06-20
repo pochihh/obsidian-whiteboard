@@ -60,6 +60,9 @@ The current target is a Heptabase-like visual note-taking surface:
 - Selected cards and edges show a bottom-left style toolbox.
 - Shared stroke controls apply to cards and edges together.
 - Card styling supports stroke color, stroke width, stroke style, and fill color.
+- Single note-card menu supports fitting the card height to its content.
+- Single note-card menu supports setting size, fill color hash, stroke width, stroke color hash, and stroke style as note defaults.
+- Resize, card fill, and card stroke edits remain board-instance overrides unless explicitly saved as note defaults.
 - Edge styling supports color, stroke width, stroke style, label size, and independent endpoint arrowhead types.
 - Edge labels render without a visible chip by masking the edge behind the text.
 - Edge label editing uses the same in-place visual treatment as the final label.
@@ -74,7 +77,7 @@ The current target is a Heptabase-like visual note-taking surface:
 
 - Source mode needs continued manual QA inside cards after embedded view-state hardening.
 - Card and edge style controls need more manual QA across light/dark themes.
-- Card style actions for `Set as note default` and `Clear board override` are not implemented.
+- `Clear board override` is not implemented.
 - Style presets, text object styling, and frame styling are not implemented.
 - Embedded note editing needs performance testing with many cards.
 - Add-mentioned-notes, add-linked-notes, and add-backlinks commands are not implemented.
@@ -87,7 +90,7 @@ The current target is a Heptabase-like visual note-taking surface:
 
 1. Manually QA the current styling/canvas-settings surface in Obsidian after reload.
 2. Harden remaining card and edge style details that feel off in real use.
-3. Add card style actions for note defaults and board override cleanup.
+3. Add board override cleanup for card defaults.
 4. Harden Live Preview and Source mode editing in embedded note cards.
 5. Add settings UI for new note template path and new note naming pattern.
 6. Add command surfaces for mentioned notes, backlinks, and outlinks.

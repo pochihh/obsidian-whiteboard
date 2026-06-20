@@ -62,7 +62,7 @@ The plugin is note-taking first, not drawing first. Drawing, frames, shapes, and
 - Add mentioned-note, linked-note, and backlink materialization commands.
 - Add promote-mention-edge behavior.
 - Add alignment and tidy commands.
-- Add card style actions for reusable note defaults and board overrides.
+- Add board override cleanup for reusable note defaults.
 - Performance-test many embedded cards and add lazy mounting if needed.
 
 ## Reference

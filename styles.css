@@ -110,6 +110,48 @@ body.whiteboard-active-view .status-bar {
   white-space: nowrap;
 }
 
+.whiteboard-floating-toolbar-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 28px;
+  color: var(--text-muted);
+}
+
+.whiteboard-floating-toolbar button.whiteboard-toolbar-text-button,
+.whiteboard-floating-toolbar .whiteboard-toolbar-text-button {
+  width: 20px;
+  min-width: 20px;
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-medium);
+  line-height: 28px;
+}
+
+.whiteboard-floating-toolbar-zoom-input {
+  box-sizing: border-box;
+  width: 50px;
+  min-width: 50px;
+  height: 26px;
+  margin: 0;
+  padding: 0 4px;
+  border: 0 !important;
+  border-radius: 5px;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-variant-numeric: tabular-nums;
+  line-height: 26px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.whiteboard-floating-toolbar-zoom-input:hover,
+.whiteboard-floating-toolbar-zoom-input:focus {
+  background: var(--background-modifier-hover) !important;
+  color: var(--text-normal);
+}
+
 .whiteboard-selection-style-toolbox {
   position: absolute;
   left: 14px;

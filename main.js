@@ -450,15 +450,21 @@ function serializeNoteDocument(note) {
   return `${note.preContent}${note.body}`;
 }
 function parseNoteDefaults(frontmatter) {
+  var _a, _b, _c;
   const raw = frontmatter.whiteboard_card;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return {};
   }
   const defaults = raw;
+  const color = toCardColor(defaults.color);
   return {
     width: toPositiveNumber(defaults.width),
     height: toPositiveNumber(defaults.height),
-    color: toCardColor(defaults.color)
+    color,
+    fillColor: color ? void 0 : toCssColor(defaults.color),
+    strokeWidth: toNonNegativeNumber((_a = defaults.strokeWidth) != null ? _a : defaults.stroke_width),
+    strokeColor: toCssColor((_b = defaults.strokeColor) != null ? _b : defaults.stroke_color),
+    strokeStyle: toStrokeStyle((_c = defaults.strokeStyle) != null ? _c : defaults.stroke_style)
   };
 }
 function toPositiveNumber(value) {
@@ -466,7 +472,24 @@ function toPositiveNumber(value) {
   return Number.isFinite(numberValue2) && numberValue2 > 0 ? numberValue2 : void 0;
 }
 function toCardColor(value) {
-  if (value === "default" || value === "yellow" || value === "green" || value === "blue" || value === "red" || value === "purple") {
+  if (value === "default" || value === "yellow" || value === "green" || value === "blue" || value === "red" || value === "purple" || value === "gray") {
+    return value;
+  }
+  return void 0;
+}
+function toNonNegativeNumber(value) {
+  const numberValue2 = typeof value === "number" ? value : Number.parseFloat(String(value));
+  return Number.isFinite(numberValue2) && numberValue2 >= 0 ? numberValue2 : void 0;
+}
+function toCssColor(value) {
+  if (typeof value !== "string") {
+    return void 0;
+  }
+  const trimmed = value.trim();
+  return trimmed ? trimmed : void 0;
+}
+function toStrokeStyle(value) {
+  if (value === "solid" || value === "dashed" || value === "dotted") {
     return value;
   }
   return void 0;
@@ -2051,14 +2074,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     }
     for (const card of this.selectedCards()) {
       card.fillColor = void 0;
-      const note = card.path ? this.notes.get(card.path) : void 0;
-      if (card.type === "note" && card.path && note && !note.defaults.color) {
-        await this.updateNoteCardDefaults(card.path, { color });
-        card.color = void 0;
-        await this.reloadNote(card.path);
-      } else {
-        card.color = color;
-      }
+      card.color = color;
       this.applyCardBox(card);
     }
     await this.saveBoardNow();
@@ -2110,6 +2126,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     scope.registerDomEvent(toolbar, "contextmenu", (event) => event.stopPropagation());
     const status = toolbar.createDiv({ cls: "whiteboard-floating-toolbar-status" });
     status.setText(`${this.model.cards.length} cards`);
+    this.renderFloatingToolbarZoomControls(scope, toolbar);
     this.addToolbarButton(scope, toolbar, "maximize", "Zoom to fit", () => this.zoomToFit());
     this.addToolbarButton(scope, toolbar, "magnet", "Toggle snap", () => this.toggleSnap(), {
       action: "snap",
@@ -2122,6 +2139,64 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.canvasSettingsButtonEl = this.addToolbarButton(scope, toolbar, "settings", "Canvas settings", () => this.toggleCanvasSettingsPanel(scope, root), {
       action: "canvas-settings"
     });
+  }
+  renderFloatingToolbarZoomControls(scope, toolbar) {
+    const controls = toolbar.createDiv({ cls: "whiteboard-floating-toolbar-zoom" });
+    this.addToolbarTextButton(scope, controls, "-", "Zoom out", () => this.zoomAtViewportCenter(this.viewportZoom() / 1.1));
+    const zoomInput = controls.createEl("input", {
+      cls: "whiteboard-floating-toolbar-zoom-input",
+      attr: {
+        type: "text",
+        value: this.zoomPercentLabel(),
+        inputmode: "decimal",
+        spellcheck: "false",
+        "aria-label": "Zoom percentage"
+      }
+    });
+    const resetZoomInput = () => {
+      zoomInput.value = this.zoomPercentLabel();
+    };
+    const commitZoomInput = () => {
+      const zoom = this.parseZoomPercentInput(zoomInput.value);
+      if (zoom === null) {
+        resetZoomInput();
+        return;
+      }
+      this.zoomAtViewportCenter(zoom);
+      resetZoomInput();
+    };
+    scope.registerDomEvent(zoomInput, "focus", () => {
+      zoomInput.select();
+    });
+    scope.registerDomEvent(zoomInput, "keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        commitZoomInput();
+        zoomInput.blur();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        resetZoomInput();
+        zoomInput.blur();
+      }
+    });
+    scope.registerDomEvent(zoomInput, "blur", () => {
+      commitZoomInput();
+    });
+    this.addToolbarTextButton(scope, controls, "+", "Zoom in", () => this.zoomAtViewportCenter(this.viewportZoom() * 1.1));
+  }
+  addToolbarTextButton(scope, parent, text, label, callback) {
+    const button = parent.createEl("button", {
+      cls: "clickable-icon whiteboard-toolbar-button whiteboard-toolbar-text-button",
+      text,
+      attr: {
+        type: "button",
+        "aria-label": label
+      }
+    });
+    scope.registerDomEvent(button, "click", () => {
+      void callback();
+    });
+    return button;
   }
   addToolbarButton(scope, parent, icon, label, callback, options) {
     const button = parent.createEl("button", {
@@ -3262,7 +3337,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     if (!this.rootEl || !this.viewportEl) {
       return;
     }
-    scope.registerDomEvent(this.viewportEl, "wheel", (event) => this.handleWheel(event), { passive: false });
+    scope.registerDomEvent(this.viewportEl, "wheel", (event) => this.handleWheel(event), { capture: true, passive: false });
     scope.registerDomEvent(this.viewportEl, "pointerdown", (event) => this.handleViewportPointerDown(event));
     scope.registerDomEvent(this.viewportEl, "contextmenu", (event) => this.showContextMenu(event));
     scope.registerDomEvent(this.viewportEl, "dragenter", (event) => this.handleDragEnter(event));
@@ -3521,12 +3596,11 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     if (!this.model || !this.viewportEl) {
       return;
     }
-    const target = event.target instanceof HTMLElement ? event.target : null;
-    const scrollable = target == null ? void 0 : target.closest(".whiteboard-card-scroll");
-    if (scrollable instanceof HTMLElement && scrollable.scrollHeight > scrollable.clientHeight) {
+    if (this.shouldLetCardScroll(event)) {
       return;
     }
     event.preventDefault();
+    event.stopPropagation();
     if (event.ctrlKey || event.metaKey || this.looksLikeMouseWheel(event)) {
       this.pendingWheelZoomDelta += this.normalizedWheelDelta(event.deltaY, event.deltaMode);
       this.pendingWheelZoomPoint = { x: event.clientX, y: event.clientY };
@@ -3536,6 +3610,32 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.pendingWheelPan.x += this.normalizedWheelDelta(event.deltaX, event.deltaMode);
     this.pendingWheelPan.y += this.normalizedWheelDelta(event.deltaY, event.deltaMode);
     this.requestWheelFrame();
+  }
+  shouldLetCardScroll(event) {
+    if (!this.viewportEl) {
+      return false;
+    }
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    const cardScrollRoot = target == null ? void 0 : target.closest(".whiteboard-card-scroll");
+    if (!(cardScrollRoot instanceof HTMLElement)) {
+      return false;
+    }
+    for (let element = target; element && element !== this.viewportEl; element = element.parentElement) {
+      if (!cardScrollRoot.contains(element)) {
+        continue;
+      }
+      if (this.canElementScrollForWheel(element, event)) {
+        return true;
+      }
+    }
+    return this.canElementScrollForWheel(cardScrollRoot, event);
+  }
+  canElementScrollForWheel(element, event) {
+    const deltaX = this.normalizedWheelDelta(event.deltaX, event.deltaMode);
+    const deltaY = this.normalizedWheelDelta(event.deltaY, event.deltaMode);
+    const canScrollY = Math.abs(deltaY) > 0 && element.scrollHeight > element.clientHeight + 1 && (deltaY < 0 ? element.scrollTop > 0 : element.scrollTop + element.clientHeight < element.scrollHeight - 1);
+    const canScrollX = Math.abs(deltaX) > 0 && element.scrollWidth > element.clientWidth + 1 && (deltaX < 0 ? element.scrollLeft > 0 : element.scrollLeft + element.clientWidth < element.scrollWidth - 1);
+    return canScrollX || canScrollY;
   }
   handleViewportPointerDown(event) {
     if (!this.model || !this.viewportEl) {
@@ -4073,6 +4173,17 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     });
     if (card.type === "note") {
       this.addModeMenuItems(menu, [card], card.id);
+      menu.addSeparator();
+      menu.addItem((item) => {
+        item.setTitle("Fit card to content").setIcon("maximize-2").onClick(() => {
+          void this.fitCardToContent(card);
+        });
+      });
+      menu.addItem((item) => {
+        item.setTitle("Set card style as default").setIcon("bookmark-check").onClick(() => {
+          void this.setCardStyleAsDefault(card);
+        });
+      });
     }
     menu.addItem((item) => {
       item.setTitle("Delete card").setIcon("trash-2").onClick(() => {
@@ -5408,23 +5519,112 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       }
     };
   }
-  async commitResize(card) {
+  async fitCardToContent(card) {
     if (!this.model) {
       return;
     }
+    const cardEl = this.cardElements.get(card.id);
+    if (!cardEl) {
+      return;
+    }
+    const overflow = this.cardVerticalOverflow(cardEl);
+    if (overflow <= 1) {
+      new import_obsidian7.Notice("Card already fits its content.");
+      return;
+    }
     const size = this.resolveCardSize(card);
-    if (card.type === "note" && card.path) {
-      const note = this.notes.get(card.path);
-      if (note && (note.defaults.width === void 0 || note.defaults.height === void 0)) {
-        await this.flushCardNote(card);
-        await this.updateNoteCardDefaults(card.path, {
-          width: size.width,
-          height: size.height
-        });
-        card.width = void 0;
-        card.height = void 0;
-        await this.reloadNote(card.path);
+    const nextHeight = this.expandHeightForGrid(size.height + overflow + 8);
+    if (nextHeight <= size.height) {
+      return;
+    }
+    card.height = nextHeight;
+    this.applyCardBox(card);
+    await this.saveBoardNow();
+    this.renderEdges();
+    this.applySelectionClasses();
+  }
+  cardVerticalOverflow(cardEl) {
+    const candidates = cardEl.querySelectorAll(
+      ".whiteboard-card-scroll, .whiteboard-card-scroll .cm-scroller, .whiteboard-card-scroll .markdown-preview-view, .whiteboard-card-scroll .view-content"
+    );
+    let overflow = 0;
+    for (const element of Array.from(candidates)) {
+      if (element.clientHeight <= 0) {
+        continue;
       }
+      overflow = Math.max(overflow, element.scrollHeight - element.clientHeight);
+    }
+    return Math.ceil(Math.max(0, overflow));
+  }
+  expandHeightForGrid(height) {
+    var _a;
+    if (!((_a = this.model) == null ? void 0 : _a.settings.gridSnap)) {
+      return Math.max(120, Math.ceil(height));
+    }
+    const gridSize = Math.max(1, this.model.settings.gridSize);
+    return Math.max(gridSize * 5, Math.ceil(height / gridSize) * gridSize);
+  }
+  async setCardStyleAsDefault(card) {
+    if (card.type !== "note" || !card.path) {
+      return;
+    }
+    await this.flushCardNote(card);
+    const size = this.resolveCardSize(card);
+    const defaults = {
+      width: Math.round(size.width),
+      height: Math.round(size.height),
+      color: this.cardFillColorHash(card),
+      strokeWidth: this.resolveCardStrokeWidth(card),
+      strokeColor: this.cardStrokeColorHash(card),
+      strokeStyle: this.resolveCardStrokeStyle(card)
+    };
+    await this.updateNoteCardDefaults(card.path, defaults);
+    card.width = void 0;
+    card.height = void 0;
+    card.color = void 0;
+    card.fillColor = void 0;
+    card.strokeWidth = void 0;
+    card.strokeColor = void 0;
+    card.strokeStyle = void 0;
+    await this.reloadNote(card.path);
+    await this.saveBoardNow();
+    this.applyCardBox(card);
+    this.renderEdges();
+    this.applySelectionClasses();
+    new import_obsidian7.Notice("Saved card size, color, and stroke as note defaults.");
+  }
+  cardFillColorHash(card) {
+    var _a, _b;
+    const element = this.cardElements.get(card.id);
+    const win = element == null ? void 0 : element.ownerDocument.defaultView;
+    const renderedColor = element && win ? win.getComputedStyle(element).backgroundColor.trim() : "";
+    const renderedHex = (_b = (_a = normalizedHexColor(renderedColor)) != null ? _a : rgbColorToHex(renderedColor)) != null ? _b : colorFunctionToHex(renderedColor);
+    if (renderedHex) {
+      return renderedHex;
+    }
+    const fillColor = this.resolveCardFillColor(card);
+    if (fillColor) {
+      return resolvedCssColorHex(this.contentEl, fillColor, "#ffffff");
+    }
+    const presetColor = this.cardPresetColorValue(this.resolveCardColor(card));
+    return resolvedCssColorHex(this.contentEl, presetColor != null ? presetColor : "var(--background-primary)", "#ffffff");
+  }
+  cardStrokeColorHash(card) {
+    var _a, _b;
+    if (this.resolveCardStrokeWidth(card) > 0) {
+      const element = this.cardElements.get(card.id);
+      const win = element == null ? void 0 : element.ownerDocument.defaultView;
+      const renderedColor = element && win ? win.getComputedStyle(element).borderTopColor.trim() : "";
+      const renderedHex = (_b = (_a = normalizedHexColor(renderedColor)) != null ? _a : rgbColorToHex(renderedColor)) != null ? _b : colorFunctionToHex(renderedColor);
+      if (renderedHex) {
+        return renderedHex;
+      }
+    }
+    return resolvedCssColorHex(this.contentEl, this.resolveCardStrokeColor(card) || "var(--interactive-accent)", "#000000");
+  }
+  async commitResize(card) {
+    if (!this.model) {
+      return;
     }
     await this.saveBoardNow();
     this.applyCardBox(card);
@@ -6063,6 +6263,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.applyEdgeLabelScale();
     this.updateEdgeOverlayPositions();
     this.updateEdgeToolboxPosition();
+    this.updateToolbarControls();
   }
   applyEdgeViewport() {
     if (!this.edgeSvgEl || !this.viewportEl || !this.model) {
@@ -6094,7 +6295,6 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-border-width", `${Math.max(1, scale)}px`);
   }
   applyCardBox(card, element = this.cardElements.get(card.id)) {
-    var _a, _b;
     if (!element) {
       return;
     }
@@ -6106,7 +6306,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     element.style.setProperty("--whiteboard-card-z", String(card.z));
     element.setAttr("data-color", this.resolveCardColor(card));
     const strokeWidth = this.resolveCardStrokeWidth(card);
-    const fillColor = (_a = card.fillColor) == null ? void 0 : _a.trim();
+    const fillColor = this.resolveCardFillColor(card);
     if (fillColor) {
       element.setAttr("data-color", "custom");
       element.style.setProperty("--whiteboard-card-fill-color", fillColor);
@@ -6115,7 +6315,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     }
     if (strokeWidth > 0) {
       element.style.setProperty("--whiteboard-card-stroke-width", `${strokeWidth}px`);
-      element.style.setProperty("--whiteboard-card-stroke-color", ((_b = card.strokeColor) == null ? void 0 : _b.trim()) || "var(--interactive-accent)");
+      element.style.setProperty("--whiteboard-card-stroke-color", this.resolveCardStrokeColor(card) || "var(--interactive-accent)");
       element.style.setProperty("--whiteboard-card-stroke-style", this.resolveCardStrokeStyle(card));
     } else {
       element.style.removeProperty("--whiteboard-card-stroke-width");
@@ -6141,12 +6341,23 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     }
     return (_c = (_b = card.color) != null ? _b : card.path ? (_a = this.notes.get(card.path)) == null ? void 0 : _a.defaults.color : void 0) != null ? _c : this.model.settings.defaultCardColor;
   }
+  resolveCardFillColor(card) {
+    var _a, _b, _c;
+    return ((_a = card.fillColor) == null ? void 0 : _a.trim()) || (card.path ? (_c = (_b = this.notes.get(card.path)) == null ? void 0 : _b.defaults.fillColor) == null ? void 0 : _c.trim() : void 0) || "";
+  }
   resolveCardStrokeWidth(card) {
-    var _a;
-    return clampCanvasNumber((_a = card.strokeWidth) != null ? _a : 0, 0, 8);
+    var _a, _b, _c;
+    const defaults = card.path ? (_a = this.notes.get(card.path)) == null ? void 0 : _a.defaults : void 0;
+    return clampCanvasNumber((_c = (_b = card.strokeWidth) != null ? _b : defaults == null ? void 0 : defaults.strokeWidth) != null ? _c : 0, 0, 8);
+  }
+  resolveCardStrokeColor(card) {
+    var _a, _b, _c;
+    return ((_a = card.strokeColor) == null ? void 0 : _a.trim()) || (card.path ? (_c = (_b = this.notes.get(card.path)) == null ? void 0 : _b.defaults.strokeColor) == null ? void 0 : _c.trim() : void 0) || "";
   }
   resolveCardStrokeStyle(card) {
-    return strokeStyleValue(card.strokeStyle);
+    var _a, _b;
+    const defaults = card.path ? (_a = this.notes.get(card.path)) == null ? void 0 : _a.defaults : void 0;
+    return strokeStyleValue((_b = card.strokeStyle) != null ? _b : defaults == null ? void 0 : defaults.strokeStyle);
   }
   resolveEdgeStrokeWidth(edge) {
     var _a;
@@ -6267,9 +6478,12 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     return cards.every((card) => this.cardFillInputValue(card) === firstValue) ? firstValue : void 0;
   }
   commonCardFillPreset(cards) {
-    if (cards.length === 0 || cards.some((card) => {
-      var _a;
-      return Boolean((_a = card.fillColor) == null ? void 0 : _a.trim()) && !isThemeColorReference(card.fillColor);
+    if (cards.length === 0) {
+      return void 0;
+    }
+    if (cards.some((card) => {
+      const fillColor = this.resolveCardFillColor(card);
+      return Boolean(fillColor) && !isThemeColorReference(fillColor);
     })) {
       return void 0;
     }
@@ -6277,8 +6491,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     return cards.every((card) => this.resolveCardColor(card) === firstColor) ? firstColor : void 0;
   }
   cardFillInputValue(card) {
-    var _a;
-    const customColor = (_a = card.fillColor) == null ? void 0 : _a.trim();
+    const customColor = this.resolveCardFillColor(card);
     if (customColor) {
       return isThemeColorReference(customColor) ? null : customColor;
     }
@@ -6300,15 +6513,11 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     return cards.every((card) => this.resolveCardStrokeWidth(card) === firstWidth) ? firstWidth : null;
   }
   commonCardStrokeColor(cards) {
-    var _a;
     if (cards.length === 0) {
       return void 0;
     }
-    const firstColor = ((_a = cards[0].strokeColor) == null ? void 0 : _a.trim()) || null;
-    return cards.every((card) => {
-      var _a2;
-      return (((_a2 = card.strokeColor) == null ? void 0 : _a2.trim()) || null) === firstColor;
-    }) ? firstColor : void 0;
+    const firstColor = this.resolveCardStrokeColor(cards[0]) || null;
+    return cards.every((card) => (this.resolveCardStrokeColor(card) || null) === firstColor) ? firstColor : void 0;
   }
   commonEdgeStrokeWidth(edges) {
     if (edges.length === 0) {
@@ -6337,10 +6546,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
   }
   commonSelectionStrokeColor(cards, edges) {
     const values = [
-      ...cards.map((card) => {
-        var _a;
-        return ((_a = card.strokeColor) == null ? void 0 : _a.trim()) || null;
-      }),
+      ...cards.map((card) => this.resolveCardStrokeColor(card) || null),
       ...edges.map((edge) => {
         var _a;
         return (_a = edge.color) != null ? _a : null;
@@ -6515,6 +6721,10 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       return;
     }
     (_a = this.rootEl.querySelector(".whiteboard-floating-toolbar-status")) == null ? void 0 : _a.setText(`${this.model.cards.length} cards`);
+    const zoomInput = this.rootEl.querySelector(".whiteboard-floating-toolbar-zoom-input");
+    if (zoomInput && zoomInput.ownerDocument.activeElement !== zoomInput) {
+      zoomInput.value = this.zoomPercentLabel();
+    }
     (_b = this.rootEl.querySelector('.whiteboard-toolbar-button[data-whiteboard-action="snap"]')) == null ? void 0 : _b.toggleClass("is-active", this.model.settings.gridSnap);
     (_c = this.rootEl.querySelector('.whiteboard-toolbar-button[data-whiteboard-action="mention-edges"]')) == null ? void 0 : _c.toggleClass("is-active", this.model.settings.mentionEdges);
     (_d = this.rootEl.querySelector('.whiteboard-toolbar-button[data-whiteboard-action="canvas-settings"]')) == null ? void 0 : _d.toggleClass("is-active", Boolean(this.canvasSettingsPanelEl));
@@ -6682,6 +6892,20 @@ var WhiteboardView = class extends import_obsidian7.FileView {
   viewportZoom() {
     var _a, _b;
     return Math.max(0.01, (_b = (_a = this.model) == null ? void 0 : _a.viewport.zoom) != null ? _b : 1);
+  }
+  zoomPercentLabel() {
+    return `${Math.round(this.viewportZoom() * 100)}%`;
+  }
+  parseZoomPercentInput(value) {
+    const rawPercent = value.trim().replace(/%$/, "").trim();
+    if (!rawPercent) {
+      return null;
+    }
+    const percent = Number.parseFloat(rawPercent);
+    if (!Number.isFinite(percent) || percent <= 0) {
+      return null;
+    }
+    return Math.min(3, Math.max(0.2, percent / 100));
   }
   worldToClientPoint(point) {
     var _a;
@@ -7093,6 +7317,9 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
             }
             if (plugin.sourceMarkdownOpenPaths.has(filePath)) {
               plugin.whiteboardLeafModes[plugin.leafModeKey(this, filePath)] = "markdown";
+              return next.apply(this, [state, ...rest]);
+            }
+            if (plugin.getWhiteboardLeafMode(this, filePath) === "markdown") {
               return next.apply(this, [state, ...rest]);
             }
             if (plugin.leafShowsWhiteboardFile(this, filePath)) {

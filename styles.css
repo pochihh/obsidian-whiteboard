@@ -518,7 +518,7 @@ body.whiteboard-active-view .status-bar {
   box-sizing: border-box;
   width: max-content;
   max-width: calc(100% - 28px);
-  max-height: min(620px, calc(100% - 92px));
+  max-height: calc(100% - 72px);
   overflow-x: hidden;
   overflow-y: auto;
   padding: 10px;
@@ -529,6 +529,20 @@ body.whiteboard-active-view .status-bar {
   color: var(--text-normal);
   pointer-events: auto;
   backdrop-filter: blur(10px);
+}
+
+.whiteboard-canvas-settings-style-section {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.whiteboard-canvas-settings-panel .whiteboard-style-toolbox-section {
+  gap: 8px;
+}
+
+.whiteboard-canvas-settings-panel .whiteboard-style-toolbox-row {
+  gap: 5px;
 }
 
 .whiteboard-canvas-settings-panel .whiteboard-color-editor-controls {
@@ -794,8 +808,7 @@ body.whiteboard-active-view .status-bar {
 
 .whiteboard-edge-mention {
   stroke: var(--text-faint);
-  stroke-width: 1.5;
-  stroke-dasharray: 6 6;
+  stroke-width: var(--whiteboard-edge-stroke-width, 1.5px);
   marker-end: none;
 }
 

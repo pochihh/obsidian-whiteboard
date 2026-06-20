@@ -876,6 +876,9 @@ function smallHash(input) {
 // src/features/whiteboard/parser.ts
 var LAYOUT_START = "%% whiteboard-layout";
 var LAYOUT_END = "%%";
+var DEFAULT_MENTION_EDGE_COLOR = "";
+var DEFAULT_MENTION_EDGE_STROKE_WIDTH = 1.5;
+var DEFAULT_MENTION_EDGE_STROKE_STYLE = "solid";
 var LAYOUT_BLOCK_RE = /%%\s*whiteboard-layout\s*([\s\S]*?)%%/m;
 function createEmptyWhiteboardContent(filePath, settings) {
   const folderPath = parentPath(filePath);
@@ -971,13 +974,17 @@ function defaultBoardSettings(settings) {
     defaultCardHeight: settings.defaultCardHeight,
     defaultCardColor: settings.defaultCardColor,
     autoInclude: settings.autoIncludeFolderNotes,
-    mentionEdges: settings.mentionEdgesEnabled
+    mentionEdges: settings.mentionEdgesEnabled,
+    mentionEdgeColor: DEFAULT_MENTION_EDGE_COLOR,
+    mentionEdgeStrokeWidth: DEFAULT_MENTION_EDGE_STROKE_WIDTH,
+    mentionEdgeStrokeStyle: DEFAULT_MENTION_EDGE_STROKE_STYLE
   };
 }
 function boardSettingsFromFrontmatter(frontmatter, globalSettings) {
   const defaults = defaultBoardSettings(globalSettings);
   const grid = objectValue(frontmatter.grid);
   const defaultCard = objectValue(frontmatter.default_card);
+  const mentionEdgeStyle = objectValue(frontmatter.mention_edge_style);
   return {
     gridSize: clampNumber2(numberValue(grid.size, defaults.gridSize), 4, 256),
     gridMajorEvery: clampNumber2(numberValue(grid.major_every, defaults.gridMajorEvery), 2, 20),
@@ -993,7 +1000,10 @@ function boardSettingsFromFrontmatter(frontmatter, globalSettings) {
     defaultCardHeight: numberValue(defaultCard.height, defaults.defaultCardHeight),
     defaultCardColor: cardColorValue(defaultCard.color, defaults.defaultCardColor),
     autoInclude: autoIncludeValue(frontmatter.auto_include, defaults.autoInclude),
-    mentionEdges: booleanValue(frontmatter.mention_edges, defaults.mentionEdges)
+    mentionEdges: booleanValue(frontmatter.mention_edges, defaults.mentionEdges),
+    mentionEdgeColor: cssColorValue(mentionEdgeStyle.color, defaults.mentionEdgeColor),
+    mentionEdgeStrokeWidth: clampNumber2(numberValue(mentionEdgeStyle.stroke_width, defaults.mentionEdgeStrokeWidth), 0.5, 8),
+    mentionEdgeStrokeStyle: strokeStyleValue(mentionEdgeStyle.stroke_style, defaults.mentionEdgeStrokeStyle)
   };
 }
 function boardSettingsToFrontmatter(settings) {
@@ -1018,7 +1028,12 @@ function boardSettingsToFrontmatter(settings) {
       color: settings.defaultCardColor
     },
     auto_include: settings.autoInclude,
-    mention_edges: settings.mentionEdges
+    mention_edges: settings.mentionEdges,
+    mention_edge_style: {
+      color: settings.mentionEdgeColor || "default",
+      stroke_width: settings.mentionEdgeStrokeWidth,
+      stroke_style: settings.mentionEdgeStrokeStyle
+    }
   };
 }
 function parseLayout(body) {
@@ -1326,6 +1341,9 @@ function gridStyleValue(value, fallback) {
   }
   return fallback;
 }
+function strokeStyleValue(value, fallback) {
+  return value === "solid" || value === "dashed" || value === "dotted" ? value : fallback;
+}
 function clampNumber2(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
@@ -1452,6 +1470,7 @@ var EDGE_LABEL_MIN_WIDTH = EDGE_LABEL_MIN_CONTENT_WIDTH + EDGE_LABEL_PADDING_X *
 var EDGE_LABEL_MIN_HEIGHT = 18;
 var EDGE_LABEL_MASK_RADIUS = 4;
 var DEFAULT_EDGE_STROKE_WIDTH = 2;
+var DEFAULT_MENTION_EDGE_STROKE_WIDTH2 = 1.5;
 var DEFAULT_EDGE_FROM_ARROWHEAD = "none";
 var DEFAULT_EDGE_TO_ARROWHEAD = "arrow";
 var DEFAULT_STROKE_STYLE = "solid";
@@ -1528,6 +1547,21 @@ var CANVAS_GRID_COLOR_OPTIONS = [
   { label: "Blue", value: "#60a5fa", swatch: "#60a5fa" },
   { label: "Teal", value: "#2dd4bf", swatch: "#2dd4bf" },
   { label: "Violet", value: "#8b5cf6", swatch: "#8b5cf6" }
+];
+var MENTION_EDGE_COLOR_OPTIONS = [
+  { label: "Theme color", value: null, swatch: "var(--text-faint)" },
+  { label: "Gray", value: "#7c8794", swatch: "#7c8794" },
+  { label: "Slate", value: "#64748b", swatch: "#64748b" },
+  { label: "Blue", value: "#60a5fa", swatch: "#60a5fa" },
+  { label: "Teal", value: "#2dd4bf", swatch: "#2dd4bf" },
+  { label: "Violet", value: "#8b5cf6", swatch: "#8b5cf6" },
+  { label: "Red", value: "#ef4444", swatch: "#ef4444" }
+];
+var MENTION_EDGE_STROKE_WIDTH_OPTIONS = [0.75, DEFAULT_MENTION_EDGE_STROKE_WIDTH2, 2.5, 4];
+var MENTION_EDGE_STROKE_STYLE_OPTIONS = [
+  { label: "Solid", value: "solid" },
+  { label: "Dashed", value: "dashed" },
+  { label: "Dotted", value: "dotted" }
 ];
 var EDGE_COLOR_OPTIONS = [
   { label: "Theme color", value: null, swatch: "var(--interactive-accent)" },
@@ -2022,14 +2056,14 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     await this.saveBoardNow();
     this.render();
   }
-  async toggleMentionEdges() {
+  toggleMentionEdges() {
     if (!this.model) {
       return;
     }
     this.model.settings.mentionEdges = !this.model.settings.mentionEdges;
-    await this.saveBoardNow();
-    this.renderEdges();
     this.updateToolbarControls();
+    this.renderEdges();
+    this.scheduleBoardSave();
   }
   clearPendingConnection() {
     this.pendingEdgeFromId = null;
@@ -2132,7 +2166,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       action: "snap",
       active: this.model.settings.gridSnap
     });
-    this.addToolbarButton(scope, toolbar, "message-square-more", "Toggle mention edges", () => this.toggleMentionEdges(), {
+    this.addToolbarButton(scope, toolbar, "git-fork", "Toggle note links", () => this.toggleMentionEdges(), {
       action: "mention-edges",
       active: this.model.settings.mentionEdges
     });
@@ -2193,7 +2227,9 @@ var WhiteboardView = class extends import_obsidian7.FileView {
         "aria-label": label
       }
     });
-    scope.registerDomEvent(button, "click", () => {
+    scope.registerDomEvent(button, "click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
       void callback();
     });
     return button;
@@ -2211,7 +2247,9 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     }
     button.toggleClass("is-active", (options == null ? void 0 : options.active) === true);
     (0, import_obsidian7.setIcon)(button, icon);
-    scope.registerDomEvent(button, "click", () => {
+    scope.registerDomEvent(button, "click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
       void callback();
     });
     return button;
@@ -2379,11 +2417,16 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     const header = group.createDiv({ cls: "whiteboard-color-editor-header" });
     header.createDiv({ cls: "whiteboard-style-toolbox-row-label", text: label });
     const current = header.createDiv({ cls: "whiteboard-color-editor-controls" });
+    const themeColor = themeColorOption(options, "var(--interactive-accent)");
+    const fallbackColor = "#000000";
+    let currentValue = activeValue;
+    let updateSwatches = (_nextValue) => {
+    };
     const colorInput = current.createEl("input", {
       cls: "whiteboard-color-editor-picker",
       attr: {
         type: "color",
-        value: colorEditorInputValue(group, activeValue, themeColorOption(options, "var(--interactive-accent)"), "#000000"),
+        value: colorEditorInputValue(group, currentValue, themeColor, fallbackColor),
         "aria-label": `${label} color picker`
       }
     });
@@ -2391,34 +2434,46 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       cls: "whiteboard-color-editor-input",
       attr: {
         type: "text",
-        value: colorTextInputValue(group, activeValue, themeColorOption(options, "var(--interactive-accent)"), "#000000"),
+        value: colorTextInputValue(group, currentValue, themeColor, fallbackColor),
         placeholder: activeValue === void 0 ? "Mixed" : "Theme",
         "aria-label": `${label} color value`
       }
     });
+    const syncColorControls = (nextValue) => {
+      currentValue = nextValue;
+      colorInput.value = colorEditorInputValue(group, currentValue, themeColor, fallbackColor);
+      textInput.value = colorTextInputValue(group, currentValue, themeColor, fallbackColor);
+      updateSwatches(currentValue);
+    };
+    const selectColor = (nextValue) => {
+      syncColorControls(nextValue);
+      onSelect(nextValue);
+    };
     scope.registerDomEvent(colorInput, "input", () => {
       this.beginSelectionStyleEdit(colorInput);
+      currentValue = colorInput.value;
       textInput.value = colorInput.value;
-      onSelect(colorInput.value);
+      updateSwatches(currentValue);
+      onSelect(currentValue);
     });
     scope.registerDomEvent(textInput, "input", () => {
       this.beginSelectionStyleEdit(textInput);
       const value = parsedColorTextInputValue(textInput.value);
       if (value === null) {
-        onSelect(null);
+        selectColor(null);
         return;
       }
       if (value !== void 0) {
-        colorInput.value = colorInputValue(value, "#000000");
-        onSelect(value);
+        selectColor(value);
       }
     });
     this.registerSelectionStyleInputEditing(scope, colorInput);
     this.registerSelectionStyleInputEditing(scope, textInput);
-    this.renderColorPresetSwatches(scope, group, options, activeValue, onSelect);
+    updateSwatches = this.renderColorPresetSwatches(scope, group, options, currentValue, selectColor);
   }
   renderColorPresetSwatches(scope, parent, options, activeValue, onSelect) {
     const presets = parent.createDiv({ cls: "whiteboard-style-color-presets" });
+    const swatches = [];
     for (const option of options) {
       const swatch = presets.createEl("button", {
         cls: "whiteboard-style-color-swatch",
@@ -2427,18 +2482,24 @@ var WhiteboardView = class extends import_obsidian7.FileView {
           "aria-label": option.label
         }
       });
-      swatch.toggleClass("is-active", activeValue !== void 0 && (activeValue === option.value || option.value === null && isThemeColorReference(activeValue)));
+      swatch.toggleClass("is-active", activeValue !== void 0 && colorPresetIsActive(activeValue, option.value));
       if (option.swatch) {
         swatch.style.setProperty("--whiteboard-style-swatch", option.swatch);
       } else {
         swatch.addClass("is-default");
       }
+      swatches.push({ option, swatch });
       scope.registerDomEvent(swatch, "click", (event) => {
         event.preventDefault();
         event.stopPropagation();
         onSelect(option.value);
       });
     }
+    return (nextActiveValue) => {
+      for (const { option, swatch } of swatches) {
+        swatch.toggleClass("is-active", nextActiveValue !== void 0 && colorPresetIsActive(nextActiveValue, option.value));
+      }
+    };
   }
   renderFillColorEditor(scope, parent, cards) {
     const group = parent.createDiv({ cls: "whiteboard-style-toolbox-row whiteboard-style-toolbox-color-group" });
@@ -2747,6 +2808,60 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       });
       this.renderCanvasGridControls(scope, panel, gridStyle, rerender);
     }
+    this.renderMentionEdgeSettings(scope, panel);
+  }
+  renderMentionEdgeSettings(scope, panel) {
+    if (!this.model) {
+      return;
+    }
+    const settings = this.model.settings;
+    const section = panel.createDiv({ cls: "whiteboard-style-toolbox-section whiteboard-canvas-settings-style-section" });
+    section.createDiv({ cls: "whiteboard-style-toolbox-label", text: "Note links" });
+    this.renderStyleColorEditor(scope, section, "Stroke", MENTION_EDGE_COLOR_OPTIONS, settings.mentionEdgeColor || null, (color) => {
+      this.updateCanvasSettings((nextSettings) => {
+        nextSettings.mentionEdgeColor = color != null ? color : "";
+      });
+      this.renderEdges();
+    });
+    this.renderMentionStrokeStyleGroup(scope, section);
+    this.renderStyleThicknessGroup(
+      scope,
+      section,
+      "Stroke width",
+      MENTION_EDGE_STROKE_WIDTH_OPTIONS,
+      this.resolveMentionEdgeStrokeWidth(),
+      (width) => {
+        this.updateCanvasSettings((nextSettings) => {
+          nextSettings.mentionEdgeStrokeWidth = width;
+        });
+        this.renderEdges();
+      }
+    );
+  }
+  renderMentionStrokeStyleGroup(scope, parent) {
+    const group = this.createStyleToolboxGroup(parent, "Stroke style");
+    group.addClass("whiteboard-style-toolbox-stroke-style-group");
+    const activeValue = this.resolveMentionEdgeStrokeStyle();
+    for (const option of MENTION_EDGE_STROKE_STYLE_OPTIONS) {
+      const button = group.createEl("button", {
+        cls: "whiteboard-style-toolbox-button whiteboard-style-stroke-style-button",
+        attr: {
+          type: "button",
+          "aria-label": option.label,
+          "data-stroke-style": option.value
+        }
+      });
+      button.toggleClass("is-active", activeValue === option.value);
+      button.createSpan({ cls: "whiteboard-style-stroke-style-sample" });
+      scope.registerDomEvent(button, "click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        this.updateCanvasSettings((nextSettings) => {
+          nextSettings.mentionEdgeStrokeStyle = option.value;
+        });
+        this.renderEdges();
+      });
+    }
   }
   renderCanvasGridControls(scope, panel, gridStyle, rerender) {
     if (!this.model) {
@@ -2868,12 +2983,12 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       onChange(nextValue);
     });
   }
-  addCanvasColorControl(scope, parent, label, value, fallbackColor, placeholder, options, onChange) {
+  addCanvasColorControl(scope, parent, label, value, fallbackColor, placeholder, options, onChange, themeColorOverride) {
     const group = parent.createDiv({ cls: "whiteboard-canvas-settings-color-block whiteboard-style-toolbox-color-group" });
     const header = group.createDiv({ cls: "whiteboard-color-editor-header" });
     header.createDiv({ cls: "whiteboard-canvas-settings-label", text: label });
     const controls = header.createDiv({ cls: "whiteboard-color-editor-controls" });
-    const themeColor = placeholder === "Theme default" ? "var(--background-primary)" : fallbackColor;
+    const themeColor = themeColorOverride != null ? themeColorOverride : placeholder === "Theme default" ? "var(--background-primary)" : fallbackColor;
     let activeValue = value;
     let updateSwatches = (_nextValue) => {
     };
@@ -4347,23 +4462,21 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     if (!this.model.settings.mentionEdges) {
       return explicit;
     }
-    const explicitPairs = new Set(explicit.map((edge) => this.edgePairKey(edge.from, edge.to)));
-    const mentions = this.mentionEdges().filter((edge) => !explicitPairs.has(this.edgePairKey(edge.from, edge.to)));
-    return [...explicit, ...mentions];
+    return [...this.renderedMentionEdges(), ...explicit];
   }
-  mentionEdges() {
+  renderedMentionEdges() {
     var _a, _b;
     if (!this.model) {
       return [];
     }
     const cardsByPath = /* @__PURE__ */ new Map();
     for (const card of this.model.cards) {
-      if (card.path) {
+      if (card.path && card.type === "note") {
         cardsByPath.set(card.path, card);
       }
     }
-    const edges = [];
-    const seen = /* @__PURE__ */ new Set();
+    const seenPairs = /* @__PURE__ */ new Set();
+    const mentionEdges = [];
     for (const card of this.model.cards) {
       if (!card.path || card.type !== "note") {
         continue;
@@ -4374,21 +4487,25 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       }
       const cache = this.app.metadataCache.getFileCache(file);
       for (const link of [...(_a = cache == null ? void 0 : cache.links) != null ? _a : [], ...(_b = cache == null ? void 0 : cache.embeds) != null ? _b : []]) {
-        const target = this.app.metadataCache.getFirstLinkpathDest(link.link, file.path);
-        if (!target) {
+        const metadataTarget = this.app.metadataCache.getFirstLinkpathDest(link.link, file.path);
+        const folderResolvedPath = resolveWikiTarget(link.link, this.model.folderPath);
+        const targetCard = metadataTarget ? cardsByPath.get(metadataTarget.path) : cardsByPath.get(folderResolvedPath);
+        if (!targetCard || targetCard.id === card.id) {
           continue;
         }
-        const targetCard = cardsByPath.get(target.path);
-        if (targetCard && targetCard.id !== card.id) {
-          const key = `${card.id}->${targetCard.id}`;
-          if (!seen.has(key)) {
-            seen.add(key);
-            edges.push({ from: card.id, to: targetCard.id, mention: true });
-          }
+        const pairKey = this.edgePairKey(card.id, targetCard.id);
+        if (seenPairs.has(pairKey)) {
+          continue;
         }
+        seenPairs.add(pairKey);
+        mentionEdges.push({
+          from: card.id,
+          to: targetCard.id,
+          mention: true
+        });
       }
     }
-    return edges;
+    return mentionEdges;
   }
   drawEdge(edge, defs) {
     var _a, _b;
@@ -4398,6 +4515,10 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     const from = this.findCard(edge.from);
     const to = this.findCard(edge.to);
     if (!from || !to) {
+      return;
+    }
+    if (edge.mention) {
+      this.drawMentionEdge(from, to);
       return;
     }
     const fromCenter = this.cardCenterPoint(from);
@@ -4436,7 +4557,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       this.edgeSvgEl.appendChild(hitPath);
     }
     const path = createSvgElement(this.contentEl, "path");
-    path.addClass(edge.mention ? "whiteboard-edge whiteboard-edge-mention" : "whiteboard-edge");
+    path.addClass("whiteboard-edge");
     path.toggleClass("is-selected", isSelected);
     path.setAttr("d", pathData);
     if (!edge.mention) {
@@ -4463,6 +4584,21 @@ var WhiteboardView = class extends import_obsidian7.FileView {
         this.renderEdgeEndpointControl(edge.id, "to", end, toSide, toArrowhead, edge.color);
       }
     }
+  }
+  drawMentionEdge(from, to) {
+    if (!this.model || !this.edgeSvgEl) {
+      return;
+    }
+    const fromCenter = this.cardCenterPoint(from);
+    const toCenter = this.cardCenterPoint(to);
+    const path = createSvgElement(this.contentEl, "path");
+    path.addClass("whiteboard-edge");
+    path.addClass("whiteboard-edge-mention");
+    path.setAttr("d", `M ${fromCenter.x} ${fromCenter.y} L ${toCenter.x} ${toCenter.y}`);
+    path.style.setProperty("--whiteboard-edge-stroke-width", `${this.resolveMentionEdgeStrokeWidth()}px`);
+    path.style.stroke = this.resolveMentionEdgeColor();
+    this.applyEdgeStrokeStyle(path, this.resolveMentionEdgeStrokeStyle(), this.resolveMentionEdgeStrokeWidth());
+    this.edgeSvgEl.appendChild(path);
   }
   renderEdgeLabelMask(defs, edgeId, label, point, labelSize) {
     const maskId = this.edgeLabelMaskId(edgeId);
@@ -6357,14 +6493,14 @@ var WhiteboardView = class extends import_obsidian7.FileView {
   resolveCardStrokeStyle(card) {
     var _a, _b;
     const defaults = card.path ? (_a = this.notes.get(card.path)) == null ? void 0 : _a.defaults : void 0;
-    return strokeStyleValue((_b = card.strokeStyle) != null ? _b : defaults == null ? void 0 : defaults.strokeStyle);
+    return strokeStyleValue2((_b = card.strokeStyle) != null ? _b : defaults == null ? void 0 : defaults.strokeStyle);
   }
   resolveEdgeStrokeWidth(edge) {
     var _a;
     return clampCanvasNumber((_a = edge.strokeWidth) != null ? _a : DEFAULT_EDGE_STROKE_WIDTH, 0, 8);
   }
   resolveEdgeStrokeStyle(edge) {
-    return strokeStyleValue(edge.style);
+    return strokeStyleValue2(edge.style);
   }
   resolveEdgeArrowhead(edge, endpoint) {
     return edgeArrowheadValue2(endpoint === "from" ? edge.fromArrowhead : edge.toArrowhead);
@@ -6372,6 +6508,18 @@ var WhiteboardView = class extends import_obsidian7.FileView {
   resolveEdgeLabelSize(edge) {
     var _a;
     return (_a = edge.labelSize) != null ? _a : DEFAULT_EDGE_LABEL_SIZE;
+  }
+  resolveMentionEdgeColor() {
+    var _a;
+    return ((_a = this.model) == null ? void 0 : _a.settings.mentionEdgeColor.trim()) || "var(--text-faint)";
+  }
+  resolveMentionEdgeStrokeWidth() {
+    var _a, _b;
+    return clampCanvasNumber((_b = (_a = this.model) == null ? void 0 : _a.settings.mentionEdgeStrokeWidth) != null ? _b : DEFAULT_MENTION_EDGE_STROKE_WIDTH2, 0.5, 8);
+  }
+  resolveMentionEdgeStrokeStyle() {
+    var _a;
+    return strokeStyleValue2((_a = this.model) == null ? void 0 : _a.settings.mentionEdgeStrokeStyle);
   }
   refreshCardsForPath(path) {
     if (!this.model) {
@@ -7231,7 +7379,7 @@ function strokeWidthLabel(width) {
   }
   return `${width}px`;
 }
-function strokeStyleValue(value) {
+function strokeStyleValue2(value) {
   return value === "solid" || value === "dashed" || value === "dotted" ? value : DEFAULT_STROKE_STYLE;
 }
 function edgeArrowheadValue2(value) {

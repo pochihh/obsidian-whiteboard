@@ -30,6 +30,9 @@ export interface BoardSettings {
   defaultCardColor: CardColor;
   autoInclude: AutoIncludeMode;
   mentionEdges: boolean;
+  mentionEdgeColor: string;
+  mentionEdgeStrokeWidth: number;
+  mentionEdgeStrokeStyle: StrokeStyle;
 }
 
 export interface WhiteboardCard {

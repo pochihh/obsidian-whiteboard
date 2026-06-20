@@ -6,6 +6,7 @@ import type {
   EdgeArrowhead,
   EdgeLabelSize,
   GridStyle,
+  StrokeStyle,
   ViewportState,
   WhiteboardCard,
   WhiteboardEdge,
@@ -26,6 +27,9 @@ import {
 
 const LAYOUT_START = "%% whiteboard-layout";
 const LAYOUT_END = "%%";
+const DEFAULT_MENTION_EDGE_COLOR = "";
+const DEFAULT_MENTION_EDGE_STROKE_WIDTH = 1.5;
+const DEFAULT_MENTION_EDGE_STROKE_STYLE: StrokeStyle = "solid";
 const LAYOUT_BLOCK_RE = /%%\s*whiteboard-layout\s*([\s\S]*?)%%/m;
 
 interface MarkdownCardLink {
@@ -153,7 +157,10 @@ export function defaultBoardSettings(settings: WhiteboardPluginSettings): BoardS
     defaultCardHeight: settings.defaultCardHeight,
     defaultCardColor: settings.defaultCardColor,
     autoInclude: settings.autoIncludeFolderNotes,
-    mentionEdges: settings.mentionEdgesEnabled
+    mentionEdges: settings.mentionEdgesEnabled,
+    mentionEdgeColor: DEFAULT_MENTION_EDGE_COLOR,
+    mentionEdgeStrokeWidth: DEFAULT_MENTION_EDGE_STROKE_WIDTH,
+    mentionEdgeStrokeStyle: DEFAULT_MENTION_EDGE_STROKE_STYLE
   };
 }
 
@@ -161,6 +168,7 @@ function boardSettingsFromFrontmatter(frontmatter: Record<string, unknown>, glob
   const defaults = defaultBoardSettings(globalSettings);
   const grid = objectValue(frontmatter.grid);
   const defaultCard = objectValue(frontmatter.default_card);
+  const mentionEdgeStyle = objectValue(frontmatter.mention_edge_style);
 
   return {
     gridSize: clampNumber(numberValue(grid.size, defaults.gridSize), 4, 256),
@@ -177,7 +185,10 @@ function boardSettingsFromFrontmatter(frontmatter: Record<string, unknown>, glob
     defaultCardHeight: numberValue(defaultCard.height, defaults.defaultCardHeight),
     defaultCardColor: cardColorValue(defaultCard.color, defaults.defaultCardColor),
     autoInclude: autoIncludeValue(frontmatter.auto_include, defaults.autoInclude),
-    mentionEdges: booleanValue(frontmatter.mention_edges, defaults.mentionEdges)
+    mentionEdges: booleanValue(frontmatter.mention_edges, defaults.mentionEdges),
+    mentionEdgeColor: cssColorValue(mentionEdgeStyle.color, defaults.mentionEdgeColor),
+    mentionEdgeStrokeWidth: clampNumber(numberValue(mentionEdgeStyle.stroke_width, defaults.mentionEdgeStrokeWidth), 0.5, 8),
+    mentionEdgeStrokeStyle: strokeStyleValue(mentionEdgeStyle.stroke_style, defaults.mentionEdgeStrokeStyle)
   };
 }
 
@@ -203,7 +214,12 @@ function boardSettingsToFrontmatter(settings: BoardSettings): Record<string, unk
       color: settings.defaultCardColor
     },
     auto_include: settings.autoInclude,
-    mention_edges: settings.mentionEdges
+    mention_edges: settings.mentionEdges,
+    mention_edge_style: {
+      color: settings.mentionEdgeColor || "default",
+      stroke_width: settings.mentionEdgeStrokeWidth,
+      stroke_style: settings.mentionEdgeStrokeStyle
+    }
   };
 }
 
@@ -562,6 +578,10 @@ function gridStyleValue(value: unknown, fallback: GridStyle): GridStyle {
     return "dots";
   }
   return fallback;
+}
+
+function strokeStyleValue(value: unknown, fallback: StrokeStyle): StrokeStyle {
+  return value === "solid" || value === "dashed" || value === "dotted" ? value : fallback;
 }
 
 function clampNumber(value: number, min: number, max: number): number {

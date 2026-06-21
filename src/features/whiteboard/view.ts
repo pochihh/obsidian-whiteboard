@@ -27,6 +27,24 @@ import type {
 } from "../../types";
 import { VIEW_TYPE_WHITEBOARD } from "../../types";
 import { boardBounds, cardSize, findOpenPosition, snapPoint, snapSize, type Point, type Size } from "./layout";
+import {
+  EDGE_ARROWHEAD_OPTIONS,
+  closeArrowheadPickers as closeArrowheadPickerElements,
+  renderArrowheadPicker,
+  type EdgeEndpoint
+} from "./arrowhead-control";
+import {
+  DEFAULT_EDGE_LABEL_SIZE,
+  EDGE_LABEL_LINE_HEIGHT,
+  EDGE_LABEL_MASK_RADIUS,
+  EDGE_LABEL_MAX_WIDTH,
+  EDGE_LABEL_MIN_HEIGHT,
+  EDGE_LABEL_MIN_WIDTH,
+  EDGE_LABEL_PADDING_X,
+  EDGE_LABEL_PADDING_Y,
+  edgeLabelFontSize,
+  edgeLabelLayout
+} from "./edge-label";
 import { parseNoteDocument, serializeNoteDocument } from "./markdown";
 import { EmbeddedNoteLeafManager, type EmbeddedNoteFocusPoint } from "./embedded-note-leaf";
 import { createEmptyWhiteboardContent, parseWhiteboard, serializeWhiteboard, syncModelLinksFromWhiteboardMarkdown } from "./parser";
@@ -131,7 +149,6 @@ type DragState =
 type ResizeHandle = "n" | "ne" | "e" | "se" | "s" | "sw" | "w" | "nw";
 type CardEditMode = "live-preview" | "source";
 type ConnectionSide = "top" | "right" | "bottom" | "left";
-type EdgeEndpoint = "from" | "to";
 type StrokeTypeOption = StrokeStyle | "none";
 type CanvasGridUiStyle = "none" | "grid" | "dot";
 
@@ -172,21 +189,6 @@ interface RenderedEdge {
 type DroppedFile = File & { path?: string };
 
 const EDGE_ENDPOINT_EFFECTIVE_RADIUS = 40;
-const EDGE_LABEL_FONT_SIZE_BY_SIZE: Record<EdgeLabelSize, number> = {
-  small: 13,
-  medium: 16,
-  large: 20,
-  xlarge: 24
-};
-const DEFAULT_EDGE_LABEL_SIZE: EdgeLabelSize = "medium";
-const EDGE_LABEL_LINE_HEIGHT = 1.1;
-const EDGE_LABEL_MAX_WIDTH = 160;
-const EDGE_LABEL_PADDING_X = 8;
-const EDGE_LABEL_PADDING_Y = 3;
-const EDGE_LABEL_MIN_CONTENT_WIDTH = 28;
-const EDGE_LABEL_MIN_WIDTH = EDGE_LABEL_MIN_CONTENT_WIDTH + EDGE_LABEL_PADDING_X * 2;
-const EDGE_LABEL_MIN_HEIGHT = 18;
-const EDGE_LABEL_MASK_RADIUS = 4;
 const DEFAULT_EDGE_STROKE_WIDTH = 2;
 const DEFAULT_MENTION_EDGE_STROKE_WIDTH = 1.5;
 const DEFAULT_EDGE_FROM_ARROWHEAD: EdgeArrowhead = "none";
@@ -194,12 +196,6 @@ const DEFAULT_EDGE_TO_ARROWHEAD: EdgeArrowhead = "arrow";
 const DEFAULT_STROKE_STYLE: StrokeStyle = "solid";
 const DEFAULT_CARD_VISIBLE_STROKE_WIDTH = 1;
 const SHARED_STROKE_WIDTH_OPTIONS = [0.5, 1, 2, 4];
-const EDGE_ARROWHEAD_OPTIONS: Array<{ label: string; value: EdgeArrowhead }> = [
-  { label: "None", value: "none" },
-  { label: "Arrow", value: "arrow" },
-  { label: "Triangle", value: "triangle" },
-  { label: "Triangle (outlined)", value: "triangle-outline" }
-];
 const STROKE_STYLE_OPTIONS: Array<{ label: string; value: StrokeTypeOption }> = [
   { label: "None", value: "none" },
   { label: "Solid", value: "solid" },
@@ -243,10 +239,10 @@ const CANVAS_GRID_LINE_WEIGHT_OPTIONS: CanvasGridWeightOption[] = [
   { label: "XL", value: "heavy", minorLineWidth: 2, majorLineWidth: 3 }
 ];
 const CANVAS_DOT_WEIGHT_OPTIONS: CanvasGridWeightOption[] = [
-  { label: "S", value: "subtle", minorLineWidth: 0.75, majorLineWidth: 1.25 },
-  { label: "M", value: "regular", minorLineWidth: 1, majorLineWidth: 1.75 },
-  { label: "L", value: "clear", minorLineWidth: 1.4, majorLineWidth: 2.4 },
-  { label: "XL", value: "bold", minorLineWidth: 1.8, majorLineWidth: 3 }
+  { label: "S", value: "subtle", minorLineWidth: 1, majorLineWidth: 1.75 },
+  { label: "M", value: "regular", minorLineWidth: 1.4, majorLineWidth: 2.4 },
+  { label: "L", value: "clear", minorLineWidth: 1.8, majorLineWidth: 3 },
+  { label: "XL", value: "bold", minorLineWidth: 2.3, majorLineWidth: 3.8 }
 ];
 const CANVAS_COLOR_OPTIONS: ColorPresetOption[] = [
   { label: "Theme color", value: null, swatch: "var(--background-primary)" },
@@ -591,6 +587,7 @@ export class WhiteboardView extends FileView {
       return;
     }
 
+    this.syncCardDefaultsFromPluginSettings();
     const baseName = this.plugin.settings.newNoteNamingPattern.trim() || "Untitled";
     const notePath = await uniqueMarkdownPath(this.app, this.model.folderPath, baseName);
     const noteContent = await this.newNoteContent();
@@ -626,6 +623,7 @@ export class WhiteboardView extends FileView {
       return;
     }
 
+    this.syncCardDefaultsFromPluginSettings();
     const existingIds = new Set(this.model.cards.map((card) => card.id));
     const position = snapPoint(point ?? findOpenPosition(this.model.cards, this.model.settings, this.model.viewport), this.model.settings, true);
     const card: WhiteboardCard = {
@@ -655,6 +653,7 @@ export class WhiteboardView extends FileView {
       return;
     }
 
+    this.syncCardDefaultsFromPluginSettings();
     const candidates = files.filter((file) => isMarkdownFile(file) && file.path !== this.file?.path);
     if (candidates.length === 0) {
       new Notice("Drop a Markdown note to add it to this whiteboard.");
@@ -761,6 +760,7 @@ export class WhiteboardView extends FileView {
       return;
     }
 
+    this.syncCardDefaultsFromPluginSettings();
     const existingIds = new Set(this.model.cards.map((card) => card.id));
     const position = snapPoint(point ?? findOpenPosition(this.model.cards, this.model.settings, this.model.viewport), this.model.settings, true);
     const card: WhiteboardCard = {
@@ -792,6 +792,7 @@ export class WhiteboardView extends FileView {
       .filter((child): child is TFile => isMarkdownFile(child) && !isWhiteboardPath(child.path))
       .sort((a, b) => a.path.localeCompare(b.path));
 
+    this.syncCardDefaultsFromPluginSettings();
     let added = 0;
     const addedCards: WhiteboardCard[] = [];
     const existingIds = new Set(this.model.cards.map((card) => card.id));
@@ -893,8 +894,8 @@ export class WhiteboardView extends FileView {
       return;
     }
     for (const card of this.selectedCards()) {
-      card.fillColor = undefined;
       card.color = color;
+      card.fillColor = color === "default" ? "var(--background-primary)" : undefined;
       this.applyCardBox(card);
     }
     await this.saveBoardNow();
@@ -1196,6 +1197,12 @@ export class WhiteboardView extends FileView {
   ): void {
     const group = this.createStyleToolboxGroup(parent, label);
     group.addClass("whiteboard-style-toolbox-stroke-width-group");
+    const buttons: Array<{ button: HTMLButtonElement; value: number }> = [];
+    const syncButtons = (nextValue: number): void => {
+      for (const item of buttons) {
+        item.button.toggleClass("is-active", item.value === nextValue);
+      }
+    };
     for (const value of values) {
       const button = group.createEl("button", {
         cls: "whiteboard-style-toolbox-button whiteboard-style-stroke-width-button",
@@ -1207,9 +1214,11 @@ export class WhiteboardView extends FileView {
       button.style.setProperty("--whiteboard-style-stroke-width", `${value}px`);
       button.createSpan({ cls: "whiteboard-style-stroke-width-sample" });
       button.toggleClass("is-active", activeValue === value);
+      buttons.push({ button, value });
       scope.registerDomEvent(button, "click", (event) => {
         event.preventDefault();
         event.stopPropagation();
+        syncButtons(value);
         onSelect(value);
       });
     }
@@ -1219,6 +1228,12 @@ export class WhiteboardView extends FileView {
     const group = this.createStyleToolboxGroup(parent, "Stroke style");
     group.addClass("whiteboard-style-toolbox-stroke-style-group");
     const activeValue = this.commonSelectionStrokeType(cards, edges);
+    const buttons: Array<{ button: HTMLButtonElement; value: StrokeTypeOption }> = [];
+    const syncButtons = (nextValue: StrokeTypeOption): void => {
+      for (const item of buttons) {
+        item.button.toggleClass("is-active", item.value === nextValue);
+      }
+    };
     for (const option of STROKE_STYLE_OPTIONS) {
       const button = group.createEl("button", {
         cls: "whiteboard-style-toolbox-button whiteboard-style-stroke-style-button",
@@ -1230,9 +1245,11 @@ export class WhiteboardView extends FileView {
       });
       button.toggleClass("is-active", activeValue === option.value);
       button.createSpan({ cls: "whiteboard-style-stroke-style-sample" });
+      buttons.push({ button, value: option.value });
       scope.registerDomEvent(button, "click", (event) => {
         event.preventDefault();
         event.stopPropagation();
+        syncButtons(option.value);
         void this.setSelectedStrokeType(option.value);
       });
     }
@@ -1447,8 +1464,9 @@ export class WhiteboardView extends FileView {
 
   private renderSelectionArrowheadPicker(scope: Component, parent: HTMLElement, edges: WhiteboardEdge[], endpoint: EdgeEndpoint): void {
     const activeValue = this.commonEdgeArrowhead(edges, endpoint);
-    this.renderArrowheadPicker(parent, endpoint, activeValue, {
+    renderArrowheadPicker(parent, endpoint, activeValue, {
       buttonClass: "whiteboard-style-toolbox-button whiteboard-style-arrowhead-button",
+      root: this.rootEl,
       onSelect: (arrowhead) => {
         void this.setSelectedEdgesArrowhead(endpoint, arrowhead);
       },
@@ -1456,140 +1474,6 @@ export class WhiteboardView extends FileView {
         scope.registerDomEvent(element, type, listener);
       }
     });
-  }
-
-  private renderArrowheadPicker(
-    parent: HTMLElement,
-    endpoint: EdgeEndpoint,
-    activeValue: EdgeArrowhead | null,
-    options: {
-      buttonClass: string;
-      onSelect: (arrowhead: EdgeArrowhead) => void;
-      registerEvent: (element: HTMLElement, type: keyof HTMLElementEventMap, listener: (event: Event) => void) => void;
-    }
-  ): void {
-    const picker = parent.createDiv({ cls: "whiteboard-arrowhead-picker" });
-    const button = picker.createEl("button", {
-      cls: options.buttonClass,
-      attr: {
-        type: "button",
-        "aria-haspopup": "true",
-        "aria-label": endpoint === "from" ? "Start arrowhead" : "End arrowhead"
-      }
-    });
-    button.toggleClass("is-active", activeValue !== null && activeValue !== "none");
-    button.toggleClass("is-mixed", activeValue === null);
-    this.renderArrowheadSample(button, endpoint, activeValue ?? "arrow");
-
-    const popover = picker.createDiv({ cls: "whiteboard-arrowhead-popover" });
-    for (const option of EDGE_ARROWHEAD_OPTIONS) {
-      const optionButton = popover.createEl("button", {
-        cls: "whiteboard-arrowhead-option",
-        attr: {
-          type: "button",
-          "aria-label": option.label
-        }
-      });
-      optionButton.toggleClass("is-active", activeValue === option.value);
-      this.renderArrowheadSample(optionButton, endpoint, option.value);
-      let selectedOnPointerDown = false;
-      const selectOption = (event: Event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        picker.removeClass("is-open");
-        this.closeArrowheadPickers();
-        options.onSelect(option.value);
-      };
-      options.registerEvent(optionButton, "pointerdown", (event) => {
-        selectedOnPointerDown = true;
-        selectOption(event);
-      });
-      options.registerEvent(optionButton, "click", (event) => {
-        if (selectedOnPointerDown) {
-          selectedOnPointerDown = false;
-          event.preventDefault();
-          event.stopPropagation();
-          return;
-        }
-        selectOption(event);
-      });
-    }
-
-    options.registerEvent(button, "click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      const shouldOpen = !picker.classList.contains("is-open");
-      this.closeArrowheadPickers(picker);
-      picker.toggleClass("is-open", shouldOpen);
-    });
-    options.registerEvent(picker, "pointerdown", (event) => {
-      event.stopPropagation();
-    });
-    options.registerEvent(picker, "contextmenu", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-    });
-  }
-
-  private renderArrowheadSample(parent: HTMLElement, endpoint: EdgeEndpoint, arrowhead: EdgeArrowhead): void {
-    const sample = parent.createSpan({
-      cls: "whiteboard-arrowhead-sample",
-      attr: {
-        "data-arrowhead": arrowhead,
-        "data-endpoint": endpoint
-      }
-    });
-    const svg = createSvgElement(sample, "svg");
-    svg.setAttr("viewBox", "0 0 24 16");
-    svg.setAttr("aria-hidden", "true");
-    sample.appendChild(svg);
-
-    const geometry =
-      endpoint === "from"
-        ? { lineStart: 20, lineEnd: 8, headTip: 4, headBack: 10, xMark: 5 }
-        : { lineStart: 4, lineEnd: 16, headTip: 20, headBack: 14, xMark: 19 };
-    const line = createSvgElement(sample, "line");
-    line.setAttr("x1", String(geometry.lineStart));
-    line.setAttr("y1", "8");
-    line.setAttr("x2", String(geometry.lineEnd));
-    line.setAttr("y2", "8");
-    line.addClass("whiteboard-arrowhead-sample-line");
-    svg.appendChild(line);
-
-    if (arrowhead === "none") {
-      const slashA = createSvgElement(sample, "line");
-      slashA.setAttr("x1", String(geometry.xMark - 3));
-      slashA.setAttr("y1", "5");
-      slashA.setAttr("x2", String(geometry.xMark + 3));
-      slashA.setAttr("y2", "11");
-      slashA.addClass("whiteboard-arrowhead-sample-mark");
-      svg.appendChild(slashA);
-      const slashB = createSvgElement(sample, "line");
-      slashB.setAttr("x1", String(geometry.xMark - 3));
-      slashB.setAttr("y1", "11");
-      slashB.setAttr("x2", String(geometry.xMark + 3));
-      slashB.setAttr("y2", "5");
-      slashB.addClass("whiteboard-arrowhead-sample-mark");
-      svg.appendChild(slashB);
-      return;
-    }
-
-    if (arrowhead === "arrow") {
-      const arrow = createSvgElement(sample, "polyline");
-      arrow.setAttr("points", `${geometry.headBack},4 ${geometry.headTip},8 ${geometry.headBack},12`);
-      arrow.addClass("whiteboard-arrowhead-sample-outline");
-      svg.appendChild(arrow);
-      return;
-    }
-
-    const triangle = createSvgElement(sample, "polygon");
-    triangle.setAttr("points", `${geometry.headTip},8 ${geometry.headBack},3 ${geometry.headBack},13`);
-    triangle.addClass(
-      arrowhead === "triangle-outline"
-        ? "whiteboard-arrowhead-sample-triangle-outline"
-        : "whiteboard-arrowhead-sample-triangle-fill"
-    );
-    svg.appendChild(triangle);
   }
 
   private createStyleToolboxGroup(parent: HTMLElement, label: string): HTMLElement {
@@ -1600,11 +1484,9 @@ export class WhiteboardView extends FileView {
   }
 
   private closeArrowheadPickers(except?: HTMLElement): void {
-    this.rootEl?.querySelectorAll(".whiteboard-arrowhead-picker.is-open").forEach((picker) => {
-      if (picker !== except) {
-        picker.removeClass("is-open");
-      }
-    });
+    if (this.rootEl) {
+      closeArrowheadPickerElements(this.rootEl, except);
+    }
   }
 
   private toggleCanvasSettingsPanel(scope: Component, root: HTMLElement): void {
@@ -1717,6 +1599,12 @@ export class WhiteboardView extends FileView {
     const group = this.createStyleToolboxGroup(parent, "Stroke style");
     group.addClass("whiteboard-style-toolbox-stroke-style-group");
     const activeValue = this.resolveMentionEdgeStrokeStyle();
+    const buttons: Array<{ button: HTMLButtonElement; value: StrokeStyle }> = [];
+    const syncButtons = (nextValue: StrokeStyle): void => {
+      for (const item of buttons) {
+        item.button.toggleClass("is-active", item.value === nextValue);
+      }
+    };
     for (const option of MENTION_EDGE_STROKE_STYLE_OPTIONS) {
       const button = group.createEl("button", {
         cls: "whiteboard-style-toolbox-button whiteboard-style-stroke-style-button",
@@ -1728,9 +1616,11 @@ export class WhiteboardView extends FileView {
       });
       button.toggleClass("is-active", activeValue === option.value);
       button.createSpan({ cls: "whiteboard-style-stroke-style-sample" });
+      buttons.push({ button, value: option.value });
       scope.registerDomEvent(button, "click", (event) => {
         event.preventDefault();
         event.stopPropagation();
+        syncButtons(option.value);
         this.updateCanvasSettings((nextSettings) => {
           nextSettings.mentionEdgeStrokeStyle = option.value;
         });
@@ -3798,7 +3688,7 @@ export class WhiteboardView extends FileView {
   }
 
   private edgeLabelMaskSize(label: string, labelSize: EdgeLabelSize): Size {
-    return this.edgeLabelLayout(label, labelSize);
+    return edgeLabelLayout(label, labelSize);
   }
 
   private renderEdgeLabelControl(edgeId: string, label: string | undefined, point: Point, color: string | undefined, labelSize: EdgeLabelSize): void {
@@ -3910,95 +3800,11 @@ export class WhiteboardView extends FileView {
     });
   }
 
-  private edgeLabelLayout(label: string, labelSize: EdgeLabelSize): Size {
-    const text = label.trim().replace(/\s+/g, " ");
-    const fontSize = this.edgeLabelFontSize(labelSize);
-    if (!text) {
-      return { width: EDGE_LABEL_MIN_WIDTH, height: EDGE_LABEL_MIN_HEIGHT };
-    }
-
-    const maxContentWidth = EDGE_LABEL_MAX_WIDTH - EDGE_LABEL_PADDING_X * 2;
-    const lines = this.wrapEdgeLabelText(text, maxContentWidth, fontSize);
-    const longestLine = Math.max(...lines.map((line) => this.edgeLabelTextWidth(line, fontSize)));
-    return {
-      width: Math.min(EDGE_LABEL_MAX_WIDTH, Math.max(EDGE_LABEL_MIN_WIDTH, longestLine + EDGE_LABEL_PADDING_X * 2)),
-      height: Math.max(EDGE_LABEL_MIN_HEIGHT, lines.length * fontSize * EDGE_LABEL_LINE_HEIGHT + EDGE_LABEL_PADDING_Y * 2)
-    };
-  }
-
-  private wrapEdgeLabelText(text: string, maxContentWidth: number, fontSize: number): string[] {
-    const lines: string[] = [];
-    let currentLine = "";
-    for (const word of text.split(" ")) {
-      const nextLine = currentLine ? `${currentLine} ${word}` : word;
-      if (this.edgeLabelTextWidth(nextLine, fontSize) <= maxContentWidth) {
-        currentLine = nextLine;
-        continue;
-      }
-      if (currentLine) {
-        lines.push(currentLine);
-      }
-      if (this.edgeLabelTextWidth(word, fontSize) <= maxContentWidth) {
-        currentLine = word;
-      } else {
-        const split = this.splitEdgeLabelWord(word, maxContentWidth, fontSize);
-        lines.push(...split.slice(0, -1));
-        currentLine = split[split.length - 1] ?? "";
-      }
-    }
-    if (currentLine) {
-      lines.push(currentLine);
-    }
-    return lines.length > 0 ? lines : [text];
-  }
-
-  private splitEdgeLabelWord(word: string, maxContentWidth: number, fontSize: number): string[] {
-    const lines: string[] = [];
-    let currentLine = "";
-    for (const char of Array.from(word)) {
-      const nextLine = `${currentLine}${char}`;
-      if (currentLine && this.edgeLabelTextWidth(nextLine, fontSize) > maxContentWidth) {
-        lines.push(currentLine);
-        currentLine = char;
-      } else {
-        currentLine = nextLine;
-      }
-    }
-    if (currentLine) {
-      lines.push(currentLine);
-    }
-    return lines;
-  }
-
-  private edgeLabelTextWidth(text: string, fontSize: number): number {
-    return Array.from(text).reduce((width, char) => width + this.edgeLabelCharWidth(char, fontSize), 0);
-  }
-
-  private edgeLabelCharWidth(char: string, fontSize: number): number {
-    if (/\s/.test(char)) {
-      return fontSize * 0.33;
-    }
-    if (/[\u3400-\u9fff]/.test(char)) {
-      return fontSize;
-    }
-    if (/[A-Z0-9]/.test(char)) {
-      return fontSize * 0.65;
-    }
-    if (/[.,:;|!'"`]/.test(char)) {
-      return fontSize * 0.33;
-    }
-    return fontSize * 0.6;
-  }
-
-  private edgeLabelFontSize(labelSize: EdgeLabelSize): number {
-    return EDGE_LABEL_FONT_SIZE_BY_SIZE[labelSize];
-  }
-
   private applyEdgeLabelElementLayout(element: HTMLElement, label: string, labelSize: EdgeLabelSize): void {
-    const size = this.edgeLabelLayout(label, labelSize);
+    const size = edgeLabelLayout(label, labelSize);
     element.setAttr("data-whiteboard-edge-label-width-base", String(size.width));
     element.setAttr("data-whiteboard-edge-label-height-base", String(size.height));
-    element.setAttr("data-whiteboard-edge-label-font-size-base", String(this.edgeLabelFontSize(labelSize)));
+    element.setAttr("data-whiteboard-edge-label-font-size-base", String(edgeLabelFontSize(labelSize)));
     this.applyEdgeLabelElementSize(element, size, this.viewportZoom());
   }
 
@@ -4088,13 +3894,14 @@ export class WhiteboardView extends FileView {
   }
 
   private renderEdgeToolboxArrowheadPicker(parent: HTMLElement, edgeId: string, edge: RenderedEdge, endpoint: EdgeEndpoint): void {
-    this.renderArrowheadPicker(parent, endpoint, this.resolveEdgeArrowhead(edge, endpoint), {
+    renderArrowheadPicker(parent, endpoint, this.resolveEdgeArrowhead(edge, endpoint), {
       buttonClass: `whiteboard-edge-toolbox-button whiteboard-edge-toolbox-arrow whiteboard-edge-toolbox-arrow-${endpoint}`,
+      root: this.rootEl,
       onSelect: (arrowhead) => {
         void this.setEdgeArrowhead(edgeId, endpoint, arrowhead);
       },
       registerEvent: (element, type, listener) => {
-        element.addEventListener(type, listener);
+        this.registerDomEvent(element, type, listener);
       }
     });
   }
@@ -4471,6 +4278,7 @@ export class WhiteboardView extends FileView {
       return false;
     }
 
+    this.syncEdgeDefaultsFromPluginSettings();
     const existingIds = new Set(this.model.edges.map((edge) => edge.id));
     this.model.edges.push({
       id: makeEdgeId(from, to, existingIds),
@@ -4478,8 +4286,12 @@ export class WhiteboardView extends FileView {
       to,
       fromSide: fromSide ?? undefined,
       toSide: toSide ?? undefined,
-      fromArrowhead: DEFAULT_EDGE_FROM_ARROWHEAD,
-      toArrowhead: DEFAULT_EDGE_TO_ARROWHEAD,
+      fromArrowhead: this.model.settings.defaultEdgeFromArrowhead,
+      toArrowhead: this.model.settings.defaultEdgeToArrowhead,
+      color: this.model.settings.defaultEdgeColor || undefined,
+      strokeWidth: this.model.settings.defaultEdgeStrokeWidth,
+      style: this.model.settings.defaultEdgeStrokeStyle,
+      labelSize: this.model.settings.defaultEdgeLabelSize,
       graphMode: "whiteboard-only"
     });
     await this.saveBoardNow();
@@ -4488,6 +4300,19 @@ export class WhiteboardView extends FileView {
     this.renderEdges();
     this.applySelectionClasses();
     return true;
+  }
+
+  private syncEdgeDefaultsFromPluginSettings(): void {
+    if (!this.model) {
+      return;
+    }
+    const settings = this.plugin.settings;
+    this.model.settings.defaultEdgeColor = settings.defaultEdgeColor;
+    this.model.settings.defaultEdgeStrokeWidth = settings.defaultEdgeStrokeWidth;
+    this.model.settings.defaultEdgeStrokeStyle = settings.defaultEdgeStrokeStyle;
+    this.model.settings.defaultEdgeLabelSize = settings.defaultEdgeLabelSize;
+    this.model.settings.defaultEdgeFromArrowhead = settings.defaultEdgeFromArrowhead;
+    this.model.settings.defaultEdgeToArrowhead = settings.defaultEdgeToArrowhead;
   }
 
   private updateConnectionPreview(dragState: Extract<DragState, { kind: "connect" }>): void {
@@ -4999,6 +4824,20 @@ export class WhiteboardView extends FileView {
     new Notice("Saved card size, color, and stroke as note defaults.");
   }
 
+  private syncCardDefaultsFromPluginSettings(): void {
+    if (!this.model) {
+      return;
+    }
+    const settings = this.plugin.settings;
+    this.model.settings.defaultCardWidth = settings.defaultCardWidth;
+    this.model.settings.defaultCardHeight = settings.defaultCardHeight;
+    this.model.settings.defaultCardColor = settings.defaultCardColor;
+    this.model.settings.defaultCardFillColor = settings.defaultCardFillColor;
+    this.model.settings.defaultCardStrokeWidth = settings.defaultCardStrokeWidth;
+    this.model.settings.defaultCardStrokeColor = settings.defaultCardStrokeColor;
+    this.model.settings.defaultCardStrokeStyle = settings.defaultCardStrokeStyle;
+  }
+
   private cardFillColorHash(card: WhiteboardCard): string {
     const element = this.cardElements.get(card.id);
     const win = element?.ownerDocument.defaultView;
@@ -5149,7 +4988,7 @@ export class WhiteboardView extends FileView {
   }
 
   private isEmptyCreatedNote(note: NoteDocument): boolean {
-    const defaultHeading = this.plugin.settings.newCardDefaultHeading.trim() || "A wonderful new card";
+    const defaultHeading = this.plugin.settings.newCardDefaultHeading.trim() || "A new card";
     const namingPattern = this.plugin.settings.newNoteNamingPattern.trim() || "Untitled";
     const visibleContent = note.body.trim();
     return (
@@ -5413,7 +5252,7 @@ export class WhiteboardView extends FileView {
     if (templateFile) {
       return this.app.vault.read(templateFile);
     }
-    const heading = this.plugin.settings.newCardDefaultHeading.trim() || "A wonderful new card";
+    const heading = this.plugin.settings.newCardDefaultHeading.trim() || "A new card";
     return `# ${heading}\n\n`;
   }
 
@@ -5772,7 +5611,7 @@ export class WhiteboardView extends FileView {
     this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-min-height", `${EDGE_LABEL_MIN_HEIGHT * scale}px`);
     this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-padding-y", `${EDGE_LABEL_PADDING_Y * scale}px`);
     this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-padding-x", `${EDGE_LABEL_PADDING_X * scale}px`);
-    this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-font-size", `${this.edgeLabelFontSize(DEFAULT_EDGE_LABEL_SIZE) * scale}px`);
+    this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-font-size", `${edgeLabelFontSize(DEFAULT_EDGE_LABEL_SIZE) * scale}px`);
     this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-line-height", String(EDGE_LABEL_LINE_HEIGHT));
     this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-empty-size", `${16 * scale}px`);
     this.edgeOverlayEl.style.setProperty("--whiteboard-edge-label-empty-dot-size", `${4 * scale}px`);
@@ -5829,37 +5668,68 @@ export class WhiteboardView extends FileView {
   }
 
   private resolveCardFillColor(card: WhiteboardCard): string {
-    return card.fillColor?.trim() || (card.path ? this.notes.get(card.path)?.defaults.fillColor?.trim() : undefined) || "";
+    const cardFillColor = card.fillColor?.trim();
+    if (cardFillColor) {
+      return cardFillColor;
+    }
+    if (card.color && card.color !== "default") {
+      return "";
+    }
+    const defaults = card.path ? this.notes.get(card.path)?.defaults : undefined;
+    const noteFillColor = defaults?.fillColor?.trim();
+    if (noteFillColor) {
+      return noteFillColor;
+    }
+    if (defaults?.color && defaults.color !== "default") {
+      return "";
+    }
+    return (
+      this.model?.settings.defaultCardFillColor.trim() ||
+      ""
+    );
   }
 
   private resolveCardStrokeWidth(card: WhiteboardCard): number {
     const defaults = card.path ? this.notes.get(card.path)?.defaults : undefined;
-    return clampCanvasNumber(card.strokeWidth ?? defaults?.strokeWidth ?? 0, 0, 8);
+    return clampCanvasNumber(card.strokeWidth ?? defaults?.strokeWidth ?? this.model?.settings.defaultCardStrokeWidth ?? 0, 0, 8);
   }
 
   private resolveCardStrokeColor(card: WhiteboardCard): string {
-    return card.strokeColor?.trim() || (card.path ? this.notes.get(card.path)?.defaults.strokeColor?.trim() : undefined) || "";
+    return (
+      card.strokeColor?.trim() ||
+      (card.path ? this.notes.get(card.path)?.defaults.strokeColor?.trim() : undefined) ||
+      this.model?.settings.defaultCardStrokeColor.trim() ||
+      ""
+    );
   }
 
   private resolveCardStrokeStyle(card: WhiteboardCard): StrokeStyle {
     const defaults = card.path ? this.notes.get(card.path)?.defaults : undefined;
-    return strokeStyleValue(card.strokeStyle ?? defaults?.strokeStyle);
+    return strokeStyleValue(card.strokeStyle ?? defaults?.strokeStyle ?? this.model?.settings.defaultCardStrokeStyle);
   }
 
   private resolveEdgeStrokeWidth(edge: RenderedEdge | WhiteboardEdge): number {
-    return clampCanvasNumber(edge.strokeWidth ?? DEFAULT_EDGE_STROKE_WIDTH, 0, 8);
+    const fallback = isMentionRenderedEdge(edge)
+      ? DEFAULT_MENTION_EDGE_STROKE_WIDTH
+      : this.model?.settings.defaultEdgeStrokeWidth ?? DEFAULT_EDGE_STROKE_WIDTH;
+    return clampCanvasNumber(edge.strokeWidth ?? fallback, 0, 8);
   }
 
   private resolveEdgeStrokeStyle(edge: RenderedEdge | WhiteboardEdge): StrokeStyle {
-    return strokeStyleValue(edge.style);
+    const fallback = isMentionRenderedEdge(edge) ? DEFAULT_STROKE_STYLE : this.model?.settings.defaultEdgeStrokeStyle ?? DEFAULT_STROKE_STYLE;
+    return strokeStyleValue(edge.style ?? fallback);
   }
 
   private resolveEdgeArrowhead(edge: RenderedEdge | WhiteboardEdge, endpoint: EdgeEndpoint): EdgeArrowhead {
-    return edgeArrowheadValue(endpoint === "from" ? edge.fromArrowhead : edge.toArrowhead);
+    const fallback =
+      endpoint === "from"
+        ? this.model?.settings.defaultEdgeFromArrowhead ?? DEFAULT_EDGE_FROM_ARROWHEAD
+        : this.model?.settings.defaultEdgeToArrowhead ?? DEFAULT_EDGE_TO_ARROWHEAD;
+    return edgeArrowheadValue((endpoint === "from" ? edge.fromArrowhead : edge.toArrowhead) ?? fallback);
   }
 
   private resolveEdgeLabelSize(edge: RenderedEdge | WhiteboardEdge): EdgeLabelSize {
-    return edge.labelSize ?? DEFAULT_EDGE_LABEL_SIZE;
+    return edge.labelSize ?? this.model?.settings.defaultEdgeLabelSize ?? DEFAULT_EDGE_LABEL_SIZE;
   }
 
   private resolveMentionEdgeColor(): string {
@@ -6209,10 +6079,8 @@ export class WhiteboardView extends FileView {
       return;
     }
     for (const card of cards) {
-      card.fillColor = color ?? undefined;
-      if (color) {
-        card.color = "default";
-      }
+      card.fillColor = color ?? "var(--background-primary)";
+      card.color = "default";
       this.applyCardBox(card);
     }
     await this.saveBoardNow();
@@ -6844,6 +6712,10 @@ function edgeArrowheadValue(value: unknown): EdgeArrowhead {
     return value;
   }
   return "none";
+}
+
+function isMentionRenderedEdge(edge: RenderedEdge | WhiteboardEdge): edge is RenderedEdge {
+  return "mention" in edge && edge.mention === true;
 }
 
 function edgeArrowheadIcon(arrowhead: EdgeArrowhead, endpoint: EdgeEndpoint): string {

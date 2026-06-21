@@ -27,9 +27,6 @@ import {
 
 const LAYOUT_START = "%% whiteboard-layout";
 const LAYOUT_END = "%%";
-const DEFAULT_MENTION_EDGE_COLOR = "";
-const DEFAULT_MENTION_EDGE_STROKE_WIDTH = 1.5;
-const DEFAULT_MENTION_EDGE_STROKE_STYLE: StrokeStyle = "solid";
 const LAYOUT_BLOCK_RE = /%%\s*whiteboard-layout\s*([\s\S]*?)%%/m;
 
 interface MarkdownCardLink {
@@ -90,7 +87,7 @@ export function parseWhiteboard(content: string, filePath: string, globalSetting
 
   const markdownConnections = parseConnectionsSection(bodyWithoutLayout, folderPath);
   const layoutEdges = Array.isArray(layout.edges) ? layout.edges.filter(isLayoutEdge) : [];
-  const edges = reconcileEdges(markdownConnections, layoutEdges, cards);
+  const edges = reconcileEdges(markdownConnections, layoutEdges, cards, settings);
 
   return {
     version: 2,
@@ -136,7 +133,7 @@ export function syncModelLinksFromWhiteboardMarkdown(existingContent: string, mo
 
   const markdownConnections = parseConnectionsSection(bodyWithoutLayout, model.folderPath);
   if (markdownConnections !== null) {
-    model.edges = reconcileEdges(markdownConnections, model.edges, model.cards);
+    model.edges = reconcileEdges(markdownConnections, model.edges, model.cards, model.settings);
   }
   return before !== modelLinkFingerprint(model);
 }
@@ -156,11 +153,21 @@ export function defaultBoardSettings(settings: WhiteboardPluginSettings): BoardS
     defaultCardWidth: settings.defaultCardWidth,
     defaultCardHeight: settings.defaultCardHeight,
     defaultCardColor: settings.defaultCardColor,
+    defaultCardFillColor: settings.defaultCardFillColor,
+    defaultCardStrokeWidth: settings.defaultCardStrokeWidth,
+    defaultCardStrokeColor: settings.defaultCardStrokeColor,
+    defaultCardStrokeStyle: settings.defaultCardStrokeStyle,
+    defaultEdgeColor: settings.defaultEdgeColor,
+    defaultEdgeStrokeWidth: settings.defaultEdgeStrokeWidth,
+    defaultEdgeStrokeStyle: settings.defaultEdgeStrokeStyle,
+    defaultEdgeLabelSize: settings.defaultEdgeLabelSize,
+    defaultEdgeFromArrowhead: settings.defaultEdgeFromArrowhead,
+    defaultEdgeToArrowhead: settings.defaultEdgeToArrowhead,
     autoInclude: settings.autoIncludeFolderNotes,
     mentionEdges: settings.mentionEdgesEnabled,
-    mentionEdgeColor: DEFAULT_MENTION_EDGE_COLOR,
-    mentionEdgeStrokeWidth: DEFAULT_MENTION_EDGE_STROKE_WIDTH,
-    mentionEdgeStrokeStyle: DEFAULT_MENTION_EDGE_STROKE_STYLE
+    mentionEdgeColor: settings.defaultNoteLinkColor,
+    mentionEdgeStrokeWidth: settings.defaultNoteLinkStrokeWidth,
+    mentionEdgeStrokeStyle: settings.defaultNoteLinkStrokeStyle
   };
 }
 
@@ -168,6 +175,7 @@ function boardSettingsFromFrontmatter(frontmatter: Record<string, unknown>, glob
   const defaults = defaultBoardSettings(globalSettings);
   const grid = objectValue(frontmatter.grid);
   const defaultCard = objectValue(frontmatter.default_card);
+  const defaultEdge = objectValue(frontmatter.default_edge);
   const mentionEdgeStyle = objectValue(frontmatter.mention_edge_style);
 
   return {
@@ -184,6 +192,16 @@ function boardSettingsFromFrontmatter(frontmatter: Record<string, unknown>, glob
     defaultCardWidth: numberValue(defaultCard.width, defaults.defaultCardWidth),
     defaultCardHeight: numberValue(defaultCard.height, defaults.defaultCardHeight),
     defaultCardColor: cardColorValue(defaultCard.color, defaults.defaultCardColor),
+    defaultCardFillColor: cssColorValue(defaultCard.fill_color ?? defaultCard.fillColor, defaults.defaultCardFillColor),
+    defaultCardStrokeWidth: clampNumber(numberValue(defaultCard.stroke_width ?? defaultCard.strokeWidth, defaults.defaultCardStrokeWidth), 0, 8),
+    defaultCardStrokeColor: cssColorValue(defaultCard.stroke_color ?? defaultCard.strokeColor, defaults.defaultCardStrokeColor),
+    defaultCardStrokeStyle: strokeStyleValue(defaultCard.stroke_style ?? defaultCard.strokeStyle, defaults.defaultCardStrokeStyle),
+    defaultEdgeColor: cssColorValue(defaultEdge.color, defaults.defaultEdgeColor),
+    defaultEdgeStrokeWidth: clampNumber(numberValue(defaultEdge.stroke_width ?? defaultEdge.strokeWidth, defaults.defaultEdgeStrokeWidth), 0, 8),
+    defaultEdgeStrokeStyle: strokeStyleValue(defaultEdge.stroke_style ?? defaultEdge.strokeStyle, defaults.defaultEdgeStrokeStyle),
+    defaultEdgeLabelSize: edgeLabelSizeValue(defaultEdge.label_size ?? defaultEdge.labelSize) ?? defaults.defaultEdgeLabelSize,
+    defaultEdgeFromArrowhead: edgeArrowheadValue(defaultEdge.from_arrowhead ?? defaultEdge.fromArrowhead) ?? defaults.defaultEdgeFromArrowhead,
+    defaultEdgeToArrowhead: edgeArrowheadValue(defaultEdge.to_arrowhead ?? defaultEdge.toArrowhead) ?? defaults.defaultEdgeToArrowhead,
     autoInclude: autoIncludeValue(frontmatter.auto_include, defaults.autoInclude),
     mentionEdges: booleanValue(frontmatter.mention_edges, defaults.mentionEdges),
     mentionEdgeColor: cssColorValue(mentionEdgeStyle.color, defaults.mentionEdgeColor),
@@ -211,7 +229,19 @@ function boardSettingsToFrontmatter(settings: BoardSettings): Record<string, unk
     default_card: {
       width: settings.defaultCardWidth,
       height: settings.defaultCardHeight,
-      color: settings.defaultCardColor
+      color: settings.defaultCardColor,
+      fill_color: settings.defaultCardFillColor || "default",
+      stroke_width: settings.defaultCardStrokeWidth,
+      stroke_color: settings.defaultCardStrokeColor || "default",
+      stroke_style: settings.defaultCardStrokeStyle
+    },
+    default_edge: {
+      color: settings.defaultEdgeColor || "default",
+      stroke_width: settings.defaultEdgeStrokeWidth,
+      stroke_style: settings.defaultEdgeStrokeStyle,
+      label_size: settings.defaultEdgeLabelSize,
+      from_arrowhead: settings.defaultEdgeFromArrowhead,
+      to_arrowhead: settings.defaultEdgeToArrowhead
     },
     auto_include: settings.autoInclude,
     mention_edges: settings.mentionEdges,
@@ -334,7 +364,12 @@ function reconcileCards(markdownCards: MarkdownCardLink[] | null, layoutCards: L
   return cards;
 }
 
-function reconcileEdges(markdownConnections: MarkdownConnection[] | null, layoutEdges: LayoutEdgeState[], cards: WhiteboardCard[]): WhiteboardEdge[] {
+function reconcileEdges(
+  markdownConnections: MarkdownConnection[] | null,
+  layoutEdges: LayoutEdgeState[],
+  cards: WhiteboardCard[],
+  settings: BoardSettings
+): WhiteboardEdge[] {
   const cardsByPath = new Map<string, WhiteboardCard>();
   for (const card of cards) {
     if (card.path) {
@@ -368,8 +403,12 @@ function reconcileEdges(markdownConnections: MarkdownConnection[] | null, layout
         id: makeEdgeId(from.id, to.id, existingIds),
         from: from.id,
         to: to.id,
-        fromArrowhead: "none" as const,
-        toArrowhead: "arrow" as const,
+        fromArrowhead: settings.defaultEdgeFromArrowhead,
+        toArrowhead: settings.defaultEdgeToArrowhead,
+        color: settings.defaultEdgeColor || undefined,
+        strokeWidth: settings.defaultEdgeStrokeWidth,
+        style: settings.defaultEdgeStrokeStyle,
+        labelSize: settings.defaultEdgeLabelSize,
         graphMode: "whiteboard-only" as const
       }),
       label: connection.label
@@ -397,7 +436,7 @@ function serializeConnectionsSection(model: WhiteboardModel): string {
     if (!from?.path || !to?.path) {
       return [];
     }
-    const label = edge.label?.trim() || "relates to";
+    const label = edge.label?.trim() || "label";
     return `- ${wikiLinkForPath(from.path, model.folderPath)}: ${label} ${wikiLinkForPath(to.path, model.folderPath)} ^${edge.id}`;
   });
   return lines.length > 0 ? lines.join("\n") : "";
@@ -617,7 +656,7 @@ function edgePair(from: string, to: string): string {
 
 function normalizeLabel(label: string | undefined): string | undefined {
   const normalized = label?.trim();
-  if (!normalized || normalized === "relates to") {
+  if (!normalized || normalized === "label") {
     return undefined;
   }
   return normalized;

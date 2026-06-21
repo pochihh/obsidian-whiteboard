@@ -28,6 +28,16 @@ export interface BoardSettings {
   defaultCardWidth: number;
   defaultCardHeight: number;
   defaultCardColor: CardColor;
+  defaultCardFillColor: string;
+  defaultCardStrokeWidth: number;
+  defaultCardStrokeColor: string;
+  defaultCardStrokeStyle: StrokeStyle;
+  defaultEdgeColor: string;
+  defaultEdgeStrokeWidth: number;
+  defaultEdgeStrokeStyle: StrokeStyle;
+  defaultEdgeLabelSize: EdgeLabelSize;
+  defaultEdgeFromArrowhead: EdgeArrowhead;
+  defaultEdgeToArrowhead: EdgeArrowhead;
   autoInclude: AutoIncludeMode;
   mentionEdges: boolean;
   mentionEdgeColor: string;
@@ -107,6 +117,16 @@ export interface WhiteboardPluginSettings {
   defaultCardWidth: number;
   defaultCardHeight: number;
   defaultCardColor: CardColor;
+  defaultCardFillColor: string;
+  defaultCardStrokeWidth: number;
+  defaultCardStrokeColor: string;
+  defaultCardStrokeStyle: StrokeStyle;
+  defaultEdgeColor: string;
+  defaultEdgeStrokeWidth: number;
+  defaultEdgeStrokeStyle: StrokeStyle;
+  defaultEdgeLabelSize: EdgeLabelSize;
+  defaultEdgeFromArrowhead: EdgeArrowhead;
+  defaultEdgeToArrowhead: EdgeArrowhead;
   showBackingFileOnHover: boolean;
   cardRenderer: "legacy" | "obsidian";
   defaultEditMode: "live-preview" | "source";
@@ -126,4 +146,7 @@ export interface WhiteboardPluginSettings {
   newNoteNamingPattern: string;
   newCardDefaultHeading: string;
   mentionEdgesEnabled: boolean;
+  defaultNoteLinkColor: string;
+  defaultNoteLinkStrokeWidth: number;
+  defaultNoteLinkStrokeStyle: StrokeStyle;
 }

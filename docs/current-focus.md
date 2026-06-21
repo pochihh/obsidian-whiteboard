@@ -1,12 +1,12 @@
 # Current Focus Progress
 
-Last updated: 2026-06-19
+Last updated: 2026-06-21
 
 This is the single working progress record. Use it for what is true in the current build, what is actively being hardened, and what should happen next.
 
 ## Current Focus
 
-Polish the card, edge, and canvas styling experience after the embedded note-card baseline.
+Polish and document the card, edge, note-link, canvas, and global-default styling experience after the embedded note-card baseline.
 
 The current target is a Heptabase-like visual note-taking surface:
 
@@ -17,7 +17,9 @@ The current target is a Heptabase-like visual note-taking surface:
 - There is no special title block. Any `# Heading` is ordinary note content.
 - The backing file name appears only in the hover/focus row and is renamed separately.
 - Cards and explicit edges share a compact styling toolbox when selected.
+- Note links are inferred from wikilinks between visible cards and have one board-level style.
 - Canvas settings live in a bottom-right floating settings panel.
+- Global defaults have settings sections with live previews for canvas, card, explicit edge, and note-link defaults.
 
 ## Implemented Now
 
@@ -30,6 +32,7 @@ The current target is a Heptabase-like visual note-taking surface:
 - Right-click empty canvas can create a note card at the mouse position.
 - Existing Markdown notes can be added from command, modal, File Explorer menu, or drag/drop.
 - Dropped notes are inserted at the drop position.
+- New cards default to `# A new card`, configurable from global card defaults.
 - Note cards use embedded Obsidian Markdown views by default.
 - Card mode supports Live Preview and Source.
 - Embedded Markdown pane menu options like `Readable line length`, `Line numbers`, and `Inline title` are disabled inside cards.
@@ -48,7 +51,9 @@ The current target is a Heptabase-like visual note-taking surface:
 - Rename and local frontmatter writes refresh only affected cards when possible.
 - Grid display, snap, keyboard nudging, zoom, pan, and trackpad navigation are in place.
 - Auto-add current-folder notes is implemented.
-- Mention edges can be toggled for visible note-to-note wikilinks.
+- Note links can be toggled for visible note-to-note wikilinks.
+- Note links render as straight center-to-center lines behind cards and explicit edges.
+- Note-link style supports stroke color, stroke width, and stroke style.
 - Explicit edge data parses, serializes, and renders when present.
 - Connection UX direction is settled as contextual anchors, not a persistent toolbar mode.
 - Selected/focused cards show connection anchors. Multi-selected cards all show anchors.
@@ -67,34 +72,37 @@ The current target is a Heptabase-like visual note-taking surface:
 - Edge labels render without a visible chip by masking the edge behind the text.
 - Edge label editing uses the same in-place visual treatment as the final label.
 - Edge SVG rendering uses a viewport viewBox so edges stay crisp when zoomed.
-- The bottom-right floating toolbar shows card count, zoom to fit, snap, mention edges, and canvas settings.
+- The bottom-right floating toolbar shows card count, zoom controls with direct percentage input, zoom to fit, snap, note links, and canvas settings.
 - Canvas settings support canvas color, grid color, grid/dot style, spacing, major interval, line/dot size, and fine-grid visibility.
+- Dot-size presets are intentionally one visual step larger than the original implementation.
 - Canvas and style color controls use compact default-plus-six palettes and custom color inputs.
+- Global settings expose canvas defaults, card defaults, edge defaults, and note-link defaults with live previews that reuse the real whiteboard visual primitives where practical.
+- Global settings expose the new note naming pattern.
 - Whiteboard-owned tooltips use actual control labels only; duplicate custom tooltip layers were removed.
 - Empty-canvas click, right-click, or `Esc` cancels a pending connection.
 
 ## Current Gaps
 
 - Source mode needs continued manual QA inside cards after embedded view-state hardening.
-- Card and edge style controls need more manual QA across light/dark themes.
+- Card, edge, note-link, canvas, and global default controls need more manual QA across light/dark themes.
 - `Clear board override` is not implemented.
 - Style presets, text object styling, and frame styling are not implemented.
 - Embedded note editing needs performance testing with many cards.
 - Add-mentioned-notes, add-linked-notes, and add-backlinks commands are not implemented.
-- Promoting inferred mention edges into explicit edges is not implemented.
+- Promoting inferred note links into explicit edges is not implemented.
 - Alignment and tidy commands are not implemented.
-- Stored settings for new note template path and naming pattern still need settings UI exposure.
+- Stored setting for new note template path still needs settings UI exposure.
 - Large-board virtualization is not implemented.
 
 ## Next Steps
 
-1. Manually QA the current styling/canvas-settings surface in Obsidian after reload.
-2. Harden remaining card and edge style details that feel off in real use.
+1. Manually QA the current styling, canvas-settings, and global-defaults surfaces in Obsidian after reload.
+2. Harden remaining card, edge, note-link, and settings-preview details that feel off in real use.
 3. Add board override cleanup for card defaults.
 4. Harden Live Preview and Source mode editing in embedded note cards.
-5. Add settings UI for new note template path and new note naming pattern.
+5. Add settings UI for new note template path.
 6. Add command surfaces for mentioned notes, backlinks, and outlinks.
-7. Add promote-mention-edge behavior.
+7. Add promote-note-link behavior.
 8. Add alignment and tidy commands that never automatically reflow existing boards.
 9. Performance-test many embedded note cards before adding virtualization.
 

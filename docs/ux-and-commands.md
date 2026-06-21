@@ -1,12 +1,12 @@
 # UX and Commands
 
-Implementation status updated: 2026-06-19
+Implementation status updated: 2026-06-21
 
 ## Opening Whiteboards
 
 - Opening `*.whiteboard.md` opens the custom whiteboard view.
 - Opening the same whiteboard should reuse the existing tab when possible.
-- Source Markdown remains accessible through `Whiteboard: Open source Markdown` and the file context menu.
+- Source Markdown remains accessible through `Open source Markdown` and the file context menu.
 - If the plugin is disabled, the file remains readable Markdown.
 
 ## Note Cards
@@ -38,7 +38,7 @@ New note card flow:
 1. Right-click empty canvas.
 2. Choose `New note card`.
 3. A note is created at the mouse world position.
-4. The note starts with the configured default heading.
+4. The note starts with the configured default heading, currently `# A new card` by default.
 5. Focus moves into the note body.
 
 Default naming:
@@ -50,8 +50,8 @@ Default naming:
 Existing note flow:
 
 - Drag an existing Markdown note into the whiteboard.
-- Use `Whiteboard: Add existing note`.
-- Use `Whiteboard: Add selected file as card`.
+- Use `Add existing note`.
+- Use `Add selected file as card`.
 - Right-click a Markdown file while a whiteboard is active and choose `Add to active whiteboard`.
 
 ## Sub-Whiteboards
@@ -113,7 +113,8 @@ Keyboard:
 Floating toolbar:
 
 - Bottom-right status shows the number of cards.
-- Zoom to fit, snap, mention edges, and canvas settings are available from the bottom-right toolbar.
+- The current zoom percentage is directly editable between `-` and `+` controls.
+- Zoom to fit, snap, note links, and canvas settings are available from the bottom-right toolbar.
 - Grid display is configured inside canvas settings instead of as a top-level toolbar button.
 
 Canvas settings:
@@ -123,16 +124,20 @@ Canvas settings:
 - Canvas color and grid color use compact presets plus a custom color input.
 - Grid mode exposes spacing, major interval, line width, and fine-grid visibility.
 - Dot mode exposes dot spacing, major interval, dot size, and fine-dot visibility.
+- Dot-size presets are scaled one visual step larger than the first implementation.
+- Note-link style controls live at the end of canvas settings and cover stroke color, stroke style, and stroke width.
 - Snap is a movement/resize behavior only; toggling it does not reflow existing cards.
 
-## Edges and Mentions
+## Edges and Note Links
 
 Implemented:
 
 - Explicit edge data parses, serializes, and renders when already present.
 - `## Connections` creates graph-visible whiteboard-to-note links.
-- Mention edges can be toggled.
-- Mention edges are inferred from Obsidian metadata cache when both endpoint cards are visible.
+- Note links can be toggled.
+- Note links are inferred from Obsidian metadata cache when both endpoint cards are visible.
+- Note links render as straight center-to-center lines behind cards and explicit edges.
+- Note links remain visually separate from explicit edges and are not hidden when an explicit edge exists between the same cards.
 - Selected/focused cards show connection anchors.
 - Click or drag from an anchor enters a temporary connecting state with a live preview edge.
 - Destination cards reveal anchors while connecting.
@@ -185,7 +190,7 @@ Current behavior:
 
 Not implemented yet:
 
-- Promoting mention edges.
+- Promoting note links into explicit edges.
 - Adding mentioned notes, linked notes, or backlinks as cards.
 
 Default graph mode:
@@ -245,46 +250,54 @@ Menu rule:
 
 Implemented:
 
-- `Whiteboard: Create new whiteboard in current folder`
-- `Whiteboard: Open current whiteboard`
-- `Whiteboard: Open source Markdown`
-- `Whiteboard: New note card`
-- `Whiteboard: New sub-whiteboard`
-- `Whiteboard: Add existing note`
-- `Whiteboard: Add selected file as card`
-- `Whiteboard: Auto-add notes from folder`
-- `Whiteboard: Toggle auto-include current folder`
-- `Whiteboard: Re-scan folder for missing cards`
-- `Whiteboard: Toggle mention edges`
-- `Whiteboard: Toggle grid`
-- `Whiteboard: Toggle snap to grid`
-- `Whiteboard: Zoom to fit`
-- `Whiteboard: Zoom to selection`
+- `Create board in current folder`
+- `Open current board`
+- `Open source Markdown`
+- `New note card`
+- `New sub-board`
+- `Add existing note`
+- `Add selected file as card`
+- `Import all notes from current folder`
+- `Toggle auto-include current folder`
+- `Toggle mention edges`
+- `Toggle grid`
+- `Toggle snap to grid`
+- `Zoom to fit`
+- `Zoom to selection`
 
 Planned:
 
-- `Whiteboard: Create new whiteboard in selected folder`
-- `Whiteboard: Add linked notes from selected card`
-- `Whiteboard: Add backlinks to selected card`
-- `Whiteboard: Show mentioned notes for selected card`
-- `Whiteboard: Add mentioned notes to board`
-- `Whiteboard: Promote mention edge`
-- `Whiteboard: Align selected cards`
-- `Whiteboard: Tidy selection`
+- `Create board in selected folder`
+- `Add linked notes from selected card`
+- `Add backlinks to selected card`
+- `Show mentioned notes for selected card`
+- `Add mentioned notes to board`
+- `Promote note link`
+- `Align selected cards`
+- `Tidy selection`
 
 ## Settings
 
 Current settings UI:
 
+- Canvas defaults, with presets and a live preview.
+- Card defaults, with size, heading, fill/stroke style, and a live preview.
+- Edge defaults, with arrowhead, stroke, label-size controls, and a live preview.
+- Note-link defaults, with toggle/stroke controls and a live preview.
 - Default whiteboard filename mode.
 - Fixed whiteboard filename.
 - Default card width.
 - Default card height.
 - Default card color.
+- Default card fill color.
+- Default card stroke color, width, and style.
+- Default edge stroke color, width, style, endpoint arrowheads, and label size.
+- Default note-link stroke color, width, and style.
 - Card renderer: Obsidian embed or legacy fallback.
 - Default card mode: Live Preview or Source.
 - Show backing file on hover.
 - New card default heading.
+- New note naming pattern.
 - Grid size.
 - Grid style.
 - Minor and major grid line width.
@@ -294,13 +307,12 @@ Current settings UI:
 - Show grid.
 - Snap to grid.
 - Auto-include folder notes.
-- Mention edges.
+- Note links.
 - Save debounce.
 
 Stored settings still needing UI exposure:
 
 - New note template path.
-- New note naming pattern.
 
 Future settings:
 

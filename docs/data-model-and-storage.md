@@ -1,6 +1,6 @@
 # Data Model and Storage
 
-Implementation status updated: 2026-06-19
+Implementation status updated: 2026-06-21
 
 ## Folder Model
 
@@ -103,8 +103,23 @@ default_card:
   width: 360
   height: 240
   color: default
+  fill_color: default
+  stroke_width: 0
+  stroke_color: default
+  stroke_style: solid
+default_edge:
+  color: default
+  stroke_width: 2
+  stroke_style: solid
+  label_size: medium
+  from_arrowhead: none
+  to_arrowhead: arrow
 auto_include: off
 mention_edges: false
+mention_edge_style:
+  color: default
+  stroke_width: 1.5
+  stroke_style: solid
 ---
 ```
 
@@ -240,7 +255,8 @@ Style persistence:
 - Card fill/stroke values are board-instance overrides in `.whiteboard.md`.
 - `Set card style as default` can promote a card's current width, height, fill hash, stroke width, stroke color hash, and stroke style into reusable note frontmatter defaults.
 - Edge color, stroke width, stroke style, label size, and arrowhead types are board-instance edge fields.
-- Canvas color, grid color, grid style, spacing, major interval, line/dot width, and fine-grid visibility are board settings.
+- Canvas color, grid color, grid style, spacing, major interval, line/dot width, fine-grid visibility, and snap/show toggles are board settings.
+- Note-link display and style are board settings: `mention_edges` plus `mention_edge_style`.
 - Note frontmatter defaults are reusable card size and style defaults. Legacy preset card colors such as `yellow` still parse, but new saved defaults use a concrete color hash.
 
 ## Persistence Rule

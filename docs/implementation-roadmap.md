@@ -1,6 +1,6 @@
 # Implementation Roadmap
 
-Implementation status updated: 2026-06-19
+Implementation status updated: 2026-06-21
 
 ## Architecture
 
@@ -55,7 +55,7 @@ Rationale:
 `LinkSyncService`
 
 - Keeps `## Cards` and `## Connections` graph-visible.
-- Uses Obsidian metadata cache for mention edges.
+- Uses Obsidian metadata cache for inferred note links.
 - Future: materialize mentioned notes, linked notes, and backlinks.
 
 ## Rendering Approach
@@ -66,7 +66,8 @@ Layered DOM:
 whiteboard-root
   toolbar
   board-viewport
-    grid-layer
+    grid background
+    note-link svg
     edge-layer svg
     card-layer
     overlay-layer
@@ -104,7 +105,7 @@ Future performance strategy:
 - Empty created note cleanup on delete.
 - Grid, snap, zoom, pan, and keyboard nudging.
 - Auto-include current-folder notes.
-- Mention edge toggle.
+- Note-link toggle and styling.
 - Explicit edge render from existing data.
 - Contextual connection anchors and temporary connecting state.
 - Explicit edge create/delete, center labels, endpoint dragging, and endpoint arrowhead type controls.
@@ -114,8 +115,9 @@ Future performance strategy:
 - Single-card fit-to-content action.
 - Explicit note-default action for card width, height, fill hash, stroke color hash, stroke width, and stroke style.
 - Edge stroke color, stroke style, stroke width, label size, and arrowhead type styling.
-- Bottom-right floating toolbar and canvas settings panel.
+- Bottom-right floating toolbar with card count, editable zoom percentage, zoom controls, zoom to fit, snap, note links, and canvas settings.
 - Board-level canvas color, grid color, grid/dot style, spacing, major interval, line/dot size, and fine-grid visibility.
+- Global canvas/card/edge/note-link default settings with live previews.
 - Organized canvas/card/multi-card/native-note menus.
 - Incremental rendering for common card updates.
 
@@ -123,9 +125,9 @@ Future performance strategy:
 
 1. Manual QA and polish for style toolbox, canvas settings, and theme adaptation.
 2. Harden embedded Live Preview and Source editing.
-3. Expose stored template and note naming settings in the settings UI.
+3. Expose the stored template path setting in the settings UI.
 4. Add commands for mentioned notes, linked notes, and backlinks.
-5. Add promote-mention-edge behavior.
+5. Add promote-note-link behavior.
 6. Add alignment and tidy commands.
 7. Add board override cleanup for reusable note defaults.
 8. Performance-test larger boards.
@@ -184,13 +186,13 @@ Delivered:
 
 ### Milestone 5: Edges and Graph-Visible Connections
 
-Status: implemented for explicit edge creation/editing; mention materialization is still future work.
+Status: implemented for explicit edge creation/editing; note-link materialization is still future work.
 
 Implemented:
 
 - Parse and serialize `## Connections`.
 - Render explicit edges already present in the model.
-- Render mention edges when enabled.
+- Render note links when enabled.
 - Hide connector anchors during normal note-taking.
 - Selected/focused cards show connection anchors.
 - Temporary connecting state starts from an anchor and previews the edge to the cursor.
@@ -202,7 +204,7 @@ Implemented:
 
 Planned:
 
-- Promote mention edge.
+- Promote note link into an explicit edge.
 
 ### Milestone 6: Sub-Whiteboards and Mentions
 
@@ -214,7 +216,7 @@ Implemented:
 - Open sub-whiteboard card.
 - Auto-include current folder.
 - Drag existing notes into the board.
-- Toggle mention edges.
+- Toggle note links.
 
 Planned:
 
@@ -233,8 +235,10 @@ Implemented:
 - Fit card to content.
 - Set card style as default for size, fill hash, stroke color hash, stroke width, and stroke style.
 - Edge color, stroke, arrowhead, and label-size controls.
+- Note-link stroke color, width, and style controls.
 - Shared card/edge style toolbox.
 - Canvas appearance and grid settings panel.
+- Global defaults UI for canvas, cards, explicit edges, and note links.
 - Organized menu behavior.
 - Smooth whiteboard opening.
 - Reduced unnecessary remounting.
@@ -242,7 +246,7 @@ Implemented:
 
 Planned:
 
-- Manual QA pass for the new style and canvas controls.
+- Manual QA pass for the new style, canvas, and global-default controls.
 - Alignment commands.
 - Tidy selection.
 - Board override cleanup actions.

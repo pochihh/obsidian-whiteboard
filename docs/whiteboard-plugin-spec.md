@@ -1,7 +1,7 @@
 # Obsidian Whiteboard Plugin Spec
 
 Research date: 2026-06-13
-Implementation status updated: 2026-06-19
+Implementation status updated: 2026-06-21
 
 This is the short entry point. Detailed reference material lives in the split docs listed in [README](./README.md). Ongoing progress lives only in [Current Focus](./current-focus.md).
 
@@ -35,7 +35,8 @@ The plugin is note-taking first, not drawing first. Drawing, frames, shapes, and
 - Layout, membership, viewport, grid state, explicit edges, and board overrides are persisted in the `.whiteboard.md` file.
 - Explicit edges use independent endpoint arrowhead types, not a semantic direction field.
 - Cards and explicit edges have board-instance styling controls.
-- Canvas appearance and grid details are board-level settings.
+- Canvas appearance, grid details, and inferred note-link styling are board-level settings.
+- Global defaults now cover canvas, cards, explicit edges, and note links with live previews.
 
 ## Implemented User Surface
 
@@ -44,12 +45,15 @@ The plugin is note-taking first, not drawing first. Drawing, frames, shapes, and
 - Add existing notes through command, modal, File Explorer menu, or drag/drop.
 - Create and open sub-whiteboards.
 - Move, resize, select, multi-select, delete, zoom, pan, and snap cards.
-- Toggle snap and mention edges from the floating toolbar.
+- Toggle snap and note links from the floating toolbar.
+- Edit zoom percentage directly from the floating toolbar.
 - Configure canvas color, grid color, grid/dot style, spacing, major interval, line/dot size, and fine-grid visibility from canvas settings.
+- Configure note-link color, stroke style, and stroke width from canvas settings or global defaults.
 - Create explicit edges from selected/focused card anchors.
 - Select, multi-select, label, reconnect, style, choose endpoint arrowhead types, and delete explicit edges.
 - Select cards and edges together and apply shared stroke styling from one toolbox.
 - Style cards with stroke color, stroke width, stroke style, and fill color.
+- Configure reusable card, edge, note-link, and canvas defaults in plugin settings.
 - Show card menu from `...` or right-clicking a multi-selection.
 - Keep native Obsidian editor context menu inside card note content.
 - Disable embedded pane menu options that do not make sense inside cards.
@@ -58,9 +62,9 @@ The plugin is note-taking first, not drawing first. Drawing, frames, shapes, and
 
 - Harden embedded Live Preview and Source mode editing.
 - Finish style/canvas UI polish after manual QA.
-- Add settings UI for stored template and note naming settings.
+- Add settings UI for the stored template path setting.
 - Add mentioned-note, linked-note, and backlink materialization commands.
-- Add promote-mention-edge behavior.
+- Add promote-note-link behavior.
 - Add alignment and tidy commands.
 - Add board override cleanup for reusable note defaults.
 - Performance-test many embedded cards and add lazy mounting if needed.

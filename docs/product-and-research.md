@@ -1,6 +1,7 @@
 # Product and Research
 
 Research date: 2026-06-13
+Implementation notes updated: 2026-06-21
 
 ## Product Direction
 
@@ -20,10 +21,11 @@ The plugin should start narrower than Obsidian Canvas and Excalidraw. The first 
 3. Every note card is directly editable in place.
 4. Spatial layout is metadata, not the content itself.
 5. Visual links should create graph-visible Markdown links.
-6. Sub-whiteboards should be ordinary folders.
-7. The MVP should be narrower than Canvas and Excalidraw, but faster for note creation.
-8. Drawing and diagramming features should be layered later.
-9. No hidden persisted state.
+6. Inferred note links from ordinary wikilinks should stay visually distinct from explicit whiteboard edges.
+7. Sub-whiteboards should be ordinary folders.
+8. The MVP should be narrower than Canvas and Excalidraw, but faster for note creation.
+9. Drawing and diagramming features should be layered later.
+10. No hidden persisted state.
 
 ## Lessons From Existing Tools
 
@@ -98,6 +100,7 @@ Canvas Node Linker, Link Exploder, Canvas Mindmap, and related tools point to fu
 - Copyable links to visual objects.
 - Commands to add linked notes, backlinks, and mentioned notes.
 - Mention-derived visual edges that can be promoted to explicit edges.
+- User-facing copy should prefer "note links" for inferred wiki-link edges and "edges" for explicit whiteboard connections.
 
 Source:
 

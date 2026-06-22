@@ -51,6 +51,7 @@ import { EmbeddedNoteLeafManager, type EmbeddedNoteFocusPoint } from "./embedded
 import { createEmptyWhiteboardContent, parseWhiteboard, serializeWhiteboard, syncModelLinksFromWhiteboardMarkdown } from "./parser";
 import {
   basename,
+  defaultWhiteboardPathForFolder,
   ensureFolder,
   fileName,
   getFile,
@@ -839,9 +840,7 @@ export class WhiteboardView extends FileView {
     }
 
     const existingPaths = new Set(this.model.cards.map((card) => card.path).filter((path): path is string => !!path));
-    const candidates = folder.children
-      .filter((child): child is TFile => isMarkdownFile(child) && !isWhiteboardPath(child.path))
-      .sort((a, b) => a.path.localeCompare(b.path));
+    const candidates = this.importableCurrentFolderFiles(folder);
 
     this.syncCardDefaultsFromPluginSettings();
     let added = 0;
@@ -852,17 +851,21 @@ export class WhiteboardView extends FileView {
         continue;
       }
       const position = findOpenPosition(this.model.cards, this.model.settings, this.model.viewport);
+      const isWhiteboard = isWhiteboardPath(candidate.path);
       const card: WhiteboardCard = {
         id: makeCardId(candidate.path, existingIds),
-        type: "note",
+        type: isWhiteboard ? "whiteboard" : "note",
         path: candidate.path,
+        title: isWhiteboard ? whiteboardTitleFromPath(candidate.path) : undefined,
         x: position.x,
         y: position.y,
         z: this.nextZ()
       };
       this.model.cards.push(card);
       addedCards.push(card);
-      this.notes.set(candidate.path, parseNoteDocument(candidate.path, await this.app.vault.read(candidate)));
+      if (card.type === "note") {
+        this.notes.set(candidate.path, parseNoteDocument(candidate.path, await this.app.vault.read(candidate)));
+      }
       existingPaths.add(candidate.path);
       added += 1;
     }
@@ -873,8 +876,43 @@ export class WhiteboardView extends FileView {
     }
 
     if (showNotice) {
-      new Notice(added === 1 ? "Added 1 note." : `Added ${added} notes.`);
+      new Notice(added === 1 ? "Added 1 item." : `Added ${added} items.`);
     }
+  }
+
+  private importableCurrentFolderFiles(folder: TFolder): TFile[] {
+    const files: TFile[] = [];
+    for (const child of folder.children) {
+      if (child instanceof TFolder) {
+        const whiteboardFile = this.defaultWhiteboardFileForFolder(child);
+        if (whiteboardFile) {
+          files.push(whiteboardFile);
+        }
+      } else if (isMarkdownFile(child) && !isWhiteboardPath(child.path)) {
+        files.push(child);
+      }
+    }
+    return files.sort((a, b) => a.path.localeCompare(b.path));
+  }
+
+  private defaultWhiteboardFileForFolder(folder: TFolder): TFile | null {
+    const candidatePaths = [
+      defaultWhiteboardPathForFolder(
+        folder.path,
+        this.plugin.settings.fixedWhiteboardFilename,
+        this.plugin.settings.defaultWhiteboardFilenameMode
+      ),
+      defaultWhiteboardPathForFolder(folder.path, this.plugin.settings.fixedWhiteboardFilename, "folder-name"),
+      defaultWhiteboardPathForFolder(folder.path, this.plugin.settings.fixedWhiteboardFilename, "fixed")
+    ];
+
+    for (const path of new Set(candidatePaths)) {
+      const file = getFile(this.app, path);
+      if (file) {
+        return file;
+      }
+    }
+    return null;
   }
 
   async toggleAutoIncludeCurrentFolder(): Promise<void> {
@@ -1004,7 +1042,7 @@ export class WhiteboardView extends FileView {
     scope.registerDomEvent(toolbar, "pointerdown", (event) => event.stopPropagation());
     scope.registerDomEvent(toolbar, "contextmenu", (event) => event.stopPropagation());
     const status = toolbar.createDiv({ cls: "whiteboard-floating-toolbar-status" });
-    status.setText(`${this.model.cards.length} cards`);
+    status.setText(this.currentBoardCountLabel());
     this.renderFloatingToolbarZoomControls(scope, toolbar);
     this.addToolbarButton(scope, toolbar, "maximize", "Zoom to fit", () => this.zoomToFit());
     this.addToolbarButton(scope, toolbar, "magnet", "Toggle snap", () => this.toggleSnap(), {
@@ -6548,7 +6586,7 @@ export class WhiteboardView extends FileView {
     if (!this.rootEl || !this.model) {
       return;
     }
-    this.rootEl.querySelector(".whiteboard-floating-toolbar-status")?.setText(`${this.model.cards.length} cards`);
+    this.rootEl.querySelector(".whiteboard-floating-toolbar-status")?.setText(this.currentBoardCountLabel());
     const zoomInput = this.rootEl.querySelector<HTMLInputElement>(".whiteboard-floating-toolbar-zoom-input");
     if (zoomInput && zoomInput.ownerDocument.activeElement !== zoomInput) {
       zoomInput.value = this.zoomPercentLabel();
@@ -6562,6 +6600,15 @@ export class WhiteboardView extends FileView {
     this.rootEl
       .querySelector<HTMLElement>('.whiteboard-toolbar-button[data-whiteboard-action="canvas-settings"]')
       ?.toggleClass("is-active", Boolean(this.canvasSettingsPanelEl));
+  }
+
+  private currentBoardCountLabel(): string {
+    if (!this.model) {
+      return "0 cards, 0 whiteboards";
+    }
+    const noteCount = this.model.cards.filter((card) => card.type === "note").length;
+    const whiteboardCount = this.model.cards.filter((card) => card.type === "whiteboard").length;
+    return `${formatCount(noteCount, "card")}, ${formatCount(whiteboardCount, "whiteboard")}`;
   }
 
   private bringCardsToFront(cardIds: string[]): void {

@@ -3275,7 +3275,7 @@ var WhiteboardView = class extends import_obsidian8.FileView {
       return;
     }
     const existingPaths = new Set(this.model.cards.map((card) => card.path).filter((path) => !!path));
-    const candidates = folder.children.filter((child) => isMarkdownFile(child) && !isWhiteboardPath(child.path)).sort((a, b) => a.path.localeCompare(b.path));
+    const candidates = this.importableCurrentFolderFiles(folder);
     this.syncCardDefaultsFromPluginSettings();
     let added = 0;
     const addedCards = [];
@@ -3285,17 +3285,21 @@ var WhiteboardView = class extends import_obsidian8.FileView {
         continue;
       }
       const position = findOpenPosition(this.model.cards, this.model.settings, this.model.viewport);
+      const isWhiteboard = isWhiteboardPath(candidate.path);
       const card = {
         id: makeCardId(candidate.path, existingIds),
-        type: "note",
+        type: isWhiteboard ? "whiteboard" : "note",
         path: candidate.path,
+        title: isWhiteboard ? whiteboardTitleFromPath(candidate.path) : void 0,
         x: position.x,
         y: position.y,
         z: this.nextZ()
       };
       this.model.cards.push(card);
       addedCards.push(card);
-      this.notes.set(candidate.path, parseNoteDocument(candidate.path, await this.app.vault.read(candidate)));
+      if (card.type === "note") {
+        this.notes.set(candidate.path, parseNoteDocument(candidate.path, await this.app.vault.read(candidate)));
+      }
       existingPaths.add(candidate.path);
       added += 1;
     }
@@ -3304,8 +3308,40 @@ var WhiteboardView = class extends import_obsidian8.FileView {
       this.renderNewCards(addedCards);
     }
     if (showNotice) {
-      new import_obsidian8.Notice(added === 1 ? "Added 1 note." : `Added ${added} notes.`);
+      new import_obsidian8.Notice(added === 1 ? "Added 1 item." : `Added ${added} items.`);
     }
+  }
+  importableCurrentFolderFiles(folder) {
+    const files = [];
+    for (const child of folder.children) {
+      if (child instanceof import_obsidian8.TFolder) {
+        const whiteboardFile = this.defaultWhiteboardFileForFolder(child);
+        if (whiteboardFile) {
+          files.push(whiteboardFile);
+        }
+      } else if (isMarkdownFile(child) && !isWhiteboardPath(child.path)) {
+        files.push(child);
+      }
+    }
+    return files.sort((a, b) => a.path.localeCompare(b.path));
+  }
+  defaultWhiteboardFileForFolder(folder) {
+    const candidatePaths = [
+      defaultWhiteboardPathForFolder(
+        folder.path,
+        this.plugin.settings.fixedWhiteboardFilename,
+        this.plugin.settings.defaultWhiteboardFilenameMode
+      ),
+      defaultWhiteboardPathForFolder(folder.path, this.plugin.settings.fixedWhiteboardFilename, "folder-name"),
+      defaultWhiteboardPathForFolder(folder.path, this.plugin.settings.fixedWhiteboardFilename, "fixed")
+    ];
+    for (const path of new Set(candidatePaths)) {
+      const file = getFile(this.app, path);
+      if (file) {
+        return file;
+      }
+    }
+    return null;
   }
   async toggleAutoIncludeCurrentFolder() {
     if (!this.model) {
@@ -3421,7 +3457,7 @@ var WhiteboardView = class extends import_obsidian8.FileView {
     scope.registerDomEvent(toolbar, "pointerdown", (event) => event.stopPropagation());
     scope.registerDomEvent(toolbar, "contextmenu", (event) => event.stopPropagation());
     const status = toolbar.createDiv({ cls: "whiteboard-floating-toolbar-status" });
-    status.setText(`${this.model.cards.length} cards`);
+    status.setText(this.currentBoardCountLabel());
     this.renderFloatingToolbarZoomControls(scope, toolbar);
     this.addToolbarButton(scope, toolbar, "maximize", "Zoom to fit", () => this.zoomToFit());
     this.addToolbarButton(scope, toolbar, "magnet", "Toggle snap", () => this.toggleSnap(), {
@@ -8355,7 +8391,7 @@ var WhiteboardView = class extends import_obsidian8.FileView {
     if (!this.rootEl || !this.model) {
       return;
     }
-    (_a = this.rootEl.querySelector(".whiteboard-floating-toolbar-status")) == null ? void 0 : _a.setText(`${this.model.cards.length} cards`);
+    (_a = this.rootEl.querySelector(".whiteboard-floating-toolbar-status")) == null ? void 0 : _a.setText(this.currentBoardCountLabel());
     const zoomInput = this.rootEl.querySelector(".whiteboard-floating-toolbar-zoom-input");
     if (zoomInput && zoomInput.ownerDocument.activeElement !== zoomInput) {
       zoomInput.value = this.zoomPercentLabel();
@@ -8363,6 +8399,14 @@ var WhiteboardView = class extends import_obsidian8.FileView {
     (_b = this.rootEl.querySelector('.whiteboard-toolbar-button[data-whiteboard-action="snap"]')) == null ? void 0 : _b.toggleClass("is-active", this.model.settings.gridSnap);
     (_c = this.rootEl.querySelector('.whiteboard-toolbar-button[data-whiteboard-action="mention-edges"]')) == null ? void 0 : _c.toggleClass("is-active", this.model.settings.mentionEdges);
     (_d = this.rootEl.querySelector('.whiteboard-toolbar-button[data-whiteboard-action="canvas-settings"]')) == null ? void 0 : _d.toggleClass("is-active", Boolean(this.canvasSettingsPanelEl));
+  }
+  currentBoardCountLabel() {
+    if (!this.model) {
+      return "0 cards, 0 whiteboards";
+    }
+    const noteCount = this.model.cards.filter((card) => card.type === "note").length;
+    const whiteboardCount = this.model.cards.filter((card) => card.type === "whiteboard").length;
+    return `${formatCount(noteCount, "card")}, ${formatCount(whiteboardCount, "whiteboard")}`;
   }
   bringCardsToFront(cardIds) {
     if (!this.model || cardIds.length === 0) {

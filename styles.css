@@ -1953,30 +1953,111 @@ body.whiteboard-active-view .status-bar {
 }
 
 .whiteboard-subboard-card {
-  justify-content: center;
-  gap: 6px;
+  gap: 16px;
+  justify-content: flex-start;
+  padding: 28px 32px 32px;
 }
 
-.whiteboard-subboard-kicker,
-.whiteboard-subboard-path {
+.whiteboard-subboard-header {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 12px;
+}
+
+.whiteboard-subboard-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
   color: var(--text-muted);
-  font-size: var(--font-ui-smaller);
+}
+
+.whiteboard-subboard-icon svg {
+  width: 24px;
+  height: 24px;
+}
+
+.whiteboard-subboard-title {
+  min-width: 0;
   overflow: hidden;
+  color: var(--whiteboard-card-text-color, var(--text-normal));
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1.18;
+  overflow-wrap: anywhere;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.whiteboard-subboard-title {
-  color: var(--text-normal);
-  font-size: 18px;
-  font-weight: 700;
-  line-height: 1.25;
-  overflow-wrap: anywhere;
+.whiteboard-subboard-stats {
+  color: var(--text-muted);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
 }
 
-.whiteboard-subboard-open {
-  align-self: flex-start;
-  margin-top: 8px;
+.whiteboard-subboard-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 10px 12px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.whiteboard-subboard-chip {
+  height: 38px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--background-primary) 82%, var(--background-modifier-hover));
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+  line-height: 38px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.whiteboard-subboard-chip[data-preview-item-type="whiteboard"] {
+  color: var(--text-accent);
+}
+
+.whiteboard-subboard-chip[data-color="yellow"] {
+  background: color-mix(in srgb, #f5d76e 28%, var(--background-primary));
+}
+
+.whiteboard-subboard-chip[data-color="green"] {
+  background: color-mix(in srgb, #76c893 26%, var(--background-primary));
+}
+
+.whiteboard-subboard-chip[data-color="blue"] {
+  background: color-mix(in srgb, #74a7d8 26%, var(--background-primary));
+}
+
+.whiteboard-subboard-chip[data-color="red"] {
+  background: color-mix(in srgb, #df7b7b 24%, var(--background-primary));
+}
+
+.whiteboard-subboard-chip[data-color="purple"] {
+  background: color-mix(in srgb, #a58bd8 24%, var(--background-primary));
+}
+
+.whiteboard-subboard-chip[data-color="gray"] {
+  background: color-mix(in srgb, #94a3b8 24%, var(--background-primary));
+}
+
+.whiteboard-subboard-chip[data-color="custom"] {
+  background: color-mix(in srgb, var(--whiteboard-subboard-chip-fill, var(--background-primary)) 32%, var(--background-primary));
+}
+
+.whiteboard-subboard-empty {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  font-weight: 500;
 }
 
 .whiteboard-empty {

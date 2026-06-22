@@ -17,6 +17,11 @@ import {
 } from "./features/whiteboard/path";
 import { createEmptyWhiteboardContent } from "./features/whiteboard/parser";
 
+interface OpenWhiteboardOptions {
+  newTab?: boolean;
+  sourceLeaf?: WorkspaceLeaf;
+}
+
 export default class WhiteboardPlugin extends Plugin {
   settings: WhiteboardPluginSettings = { ...DEFAULT_SETTINGS };
 
@@ -84,14 +89,6 @@ export default class WhiteboardPlugin extends Plugin {
               return next.apply(this, [state, ...rest]);
             }
 
-            if (plugin.leafShowsWhiteboardFile(this, filePath)) {
-              plugin.whiteboardLeafModes[plugin.leafModeKey(this, filePath)] = "whiteboard";
-              if (state.active) {
-                plugin.app.workspace.setActiveLeaf(this, { focus: true });
-              }
-              return Promise.resolve();
-            }
-
             plugin.whiteboardLeafModes[plugin.leafModeKey(this, filePath)] = "whiteboard";
             return next.apply(this, [{ ...state, type: VIEW_TYPE_WHITEBOARD }, ...rest]);
           };
@@ -115,7 +112,7 @@ export default class WhiteboardPlugin extends Plugin {
                   .setIcon("layout-dashboard")
                   .setSection("open")
                   .onClick(() => {
-                    void plugin.openWhiteboardFile(file);
+                    void plugin.openWhiteboardFile(file, { sourceLeaf: this.leaf });
                   });
               });
             }
@@ -159,21 +156,13 @@ export default class WhiteboardPlugin extends Plugin {
     return Boolean(target.closest(".whiteboard-view-container, .whiteboard-view-content, .whiteboard-embedded-note-root"));
   }
 
-  async openWhiteboardFile(file: TFile): Promise<void> {
+  async openWhiteboardFile(file: TFile, options: OpenWhiteboardOptions = {}): Promise<void> {
     if (!isWhiteboardPath(file.path)) {
       new Notice("That file is not a whiteboard.");
       return;
     }
 
-    const existingLeaf = this.findRootWhiteboardLeafForFile(file);
-    if (existingLeaf) {
-      this.whiteboardLeafModes[this.leafModeKey(existingLeaf, file.path)] = "whiteboard";
-      await this.app.workspace.revealLeaf(existingLeaf);
-      this.app.workspace.setActiveLeaf(existingLeaf, { focus: true });
-      return;
-    }
-
-    const leaf = this.getTargetNoteLeaf();
+    const leaf = options.newTab ? this.app.workspace.getLeaf("tab") : options.sourceLeaf ?? this.getTargetNoteLeaf();
     this.whiteboardLeafModes[this.leafModeKey(leaf, file.path)] = "whiteboard";
     await leaf.openFile(file, { active: true });
   }
@@ -299,7 +288,7 @@ export default class WhiteboardPlugin extends Plugin {
       checkCallback: (checking) => {
         const view = this.getActiveWhiteboardView();
         const file = this.app.workspace.getActiveFile();
-        if (!view || !file || !isMarkdownFile(file) || isWhiteboardPath(file.path)) {
+        if (!view || !file || !isMarkdownFile(file) || file.path === view.file?.path) {
           return false;
         }
         if (!checking) {
@@ -437,6 +426,14 @@ export default class WhiteboardPlugin extends Plugin {
         }
 
         if (isWhiteboardFile(file)) {
+          const view = this.getActiveWhiteboardView();
+          if (view && file.path !== view.file?.path) {
+            menu.addItem((item) => {
+              item.setTitle("Add to active whiteboard").setIcon("file-plus-2").onClick(() => {
+                void view.addExistingFileCard(file);
+              });
+            });
+          }
           const isWhiteboardPaneMenu =
             leaf?.view.getViewType() === VIEW_TYPE_WHITEBOARD ||
             (leaf?.view.getViewType() === "markdown" && this.leafViewFilePath(leaf) === file.path);
@@ -445,7 +442,7 @@ export default class WhiteboardPlugin extends Plugin {
           }
           menu.addItem((item) => {
             item.setTitle("Open whiteboard view").setIcon("layout-dashboard").onClick(() => {
-              void this.openWhiteboardFile(file);
+              void this.openWhiteboardFile(file, { sourceLeaf: leaf });
             });
           });
           menu.addItem((item) => {
@@ -531,19 +528,6 @@ export default class WhiteboardPlugin extends Plugin {
     return viewType === "markdown" || viewType === VIEW_TYPE_WHITEBOARD;
   }
 
-  private findRootWhiteboardLeafForFile(file: TFile): WorkspaceLeaf | null {
-    let result: WorkspaceLeaf | null = null;
-    this.app.workspace.iterateRootLeaves((leaf) => {
-      if (result || leaf.view.getViewType() !== VIEW_TYPE_WHITEBOARD) {
-        return;
-      }
-      if (this.leafViewFilePath(leaf) === file.path) {
-        result = leaf;
-      }
-    });
-    return result;
-  }
-
   private switchMarkdownWhiteboardsToWhiteboard(): void {
     for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
       const viewState = leaf.getViewState();
@@ -554,14 +538,6 @@ export default class WhiteboardPlugin extends Plugin {
       this.whiteboardLeafModes[this.leafModeKey(leaf, filePath)] = "whiteboard";
       void leaf.setViewState({ ...viewState, type: VIEW_TYPE_WHITEBOARD });
     }
-  }
-
-  private leafShowsWhiteboardFile(leaf: WorkspaceLeaf, filePath: string): boolean {
-    const viewState = leaf.getViewState();
-    return (
-      viewState.type === VIEW_TYPE_WHITEBOARD &&
-      (viewState.state?.file === filePath || this.leafViewFilePath(leaf) === filePath)
-    );
   }
 
   private leafViewFilePath(leaf: WorkspaceLeaf): string | null {

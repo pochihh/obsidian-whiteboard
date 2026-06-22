@@ -66,6 +66,27 @@ export function resolveWikiTarget(target: string, boardFolder: string): string {
   return joinVaultPath(boardFolder, withExtension);
 }
 
+export function resolveWikiTargetWithApp(app: App, target: string, sourcePath: string, boardFolder: string): string {
+  const cleanTarget = target.split("#")[0].trim();
+  const metadataTarget = app.metadataCache.getFirstLinkpathDest(cleanTarget, sourcePath);
+  if (metadataTarget) {
+    return metadataTarget.path;
+  }
+
+  const boardRelativePath = resolveWikiTargetRelativeToFolder(cleanTarget, boardFolder);
+  const boardRelativeFile = getFile(app, boardRelativePath);
+  if (boardRelativeFile) {
+    return boardRelativeFile.path;
+  }
+
+  return resolveWikiTarget(cleanTarget, boardFolder);
+}
+
+function resolveWikiTargetRelativeToFolder(target: string, boardFolder: string): string {
+  const withExtension = target.endsWith(".md") ? target : `${target}.md`;
+  return joinVaultPath(boardFolder, withExtension);
+}
+
 export function pathToWikiTarget(path: string, boardFolder: string): string {
   const normalized = normalizePath(path);
   const folderPrefix = boardFolder.length > 0 ? `${boardFolder}/` : "";

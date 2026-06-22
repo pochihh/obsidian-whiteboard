@@ -11,6 +11,7 @@ import {
   TAbstractFile,
   TFile,
   TFolder,
+  type ViewStateResult,
   type WorkspaceLeaf
 } from "obsidian";
 import type WhiteboardPlugin from "../../main";
@@ -60,11 +61,17 @@ import {
   makeEdgeId,
   parentPath,
   resolveWikiTarget,
+  resolveWikiTargetWithApp,
   sanitizeFileName,
   uniqueMarkdownPath,
   whiteboardTitleFromPath
 } from "./path";
 import { NoteSuggestModal, TextInputModal } from "./modals";
+import {
+  loadWhiteboardPreview,
+  WHITEBOARD_PREVIEW_ITEM_LIMIT,
+  type WhiteboardPreview
+} from "./preview";
 
 type DragState =
   | {
@@ -302,6 +309,10 @@ const EDGE_LABEL_SIZE_OPTIONS: Array<{ label: string; value: EdgeLabelSize }> = 
   { label: "XL", value: "xlarge" }
 ];
 
+function formatCount(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
 export class WhiteboardView extends FileView {
   readonly plugin: WhiteboardPlugin;
 
@@ -357,12 +368,14 @@ export class WhiteboardView extends FileView {
   private selectionStyleToolboxScope: Component | null = null;
   private selectionStyleToolboxSignature = "";
   private selectionStyleEditingElement: HTMLElement | null = null;
+  private whiteboardPreviewCache = new Map<string, { mtime: number; preview: WhiteboardPreview }>();
   private spaceDown = false;
   private suppressNextContextMenu = false;
 
   constructor(leaf: WorkspaceLeaf, plugin: WhiteboardPlugin) {
     super(leaf);
     this.plugin = plugin;
+    this.navigation = true;
     this.embeddedNoteLeaves = new EmbeddedNoteLeafManager(plugin.app);
     this.containerEl.addClass("whiteboard-view-container");
     this.contentEl.addClass("whiteboard-view-content");
@@ -415,6 +428,23 @@ export class WhiteboardView extends FileView {
     return "layout-dashboard";
   }
 
+  getState(): Record<string, unknown> {
+    const state = super.getState();
+    if (this.file) {
+      state.file = this.file.path;
+    }
+    return state;
+  }
+
+  async setState(state: Record<string, unknown>, result: ViewStateResult): Promise<void> {
+    const previousPath = this.file?.path;
+    await super.setState(state, result);
+    const nextPath = typeof state.file === "string" ? state.file : this.file?.path;
+    if (nextPath && nextPath !== previousPath) {
+      result.history = true;
+    }
+  }
+
   onPaneMenu(menu: Menu, _source: string): void {
     super.onPaneMenu(menu, _source);
     menu.addItem((item) => {
@@ -451,7 +481,9 @@ export class WhiteboardView extends FileView {
     this.file = file;
     const content = await this.app.vault.read(file);
     this.lastBoardContent = content;
-    this.model = parseWhiteboard(content, file.path, this.plugin.settings);
+    this.model = parseWhiteboard(content, file.path, this.plugin.settings, {
+      resolveLinkTarget: (target, sourcePath, folderPath) => resolveWikiTargetWithApp(this.app, target, sourcePath, folderPath)
+    });
     await this.loadNotes();
 
     if (this.model.settings.autoInclude === "current-folder") {
@@ -476,6 +508,13 @@ export class WhiteboardView extends FileView {
 
     if (file.path === this.file.path) {
       this.scheduleBoardDiskSync();
+      return;
+    }
+
+    const whiteboardCardPathChanged = this.model.cards.some((card) => card.path === file.path && card.type === "whiteboard");
+    if (whiteboardCardPathChanged) {
+      this.invalidateWhiteboardPreviewPath(file.path);
+      this.refreshWhiteboardCardsForPath(file.path);
       return;
     }
 
@@ -504,6 +543,8 @@ export class WhiteboardView extends FileView {
     }
 
     const newPath = file.path;
+    this.invalidateWhiteboardPreviewPath(oldPath);
+    this.invalidateWhiteboardPreviewPath(newPath);
     if (this.file?.path === oldPath && file instanceof TFile) {
       this.file = file;
       this.model.filePath = file.path;
@@ -543,6 +584,7 @@ export class WhiteboardView extends FileView {
   }
 
   private handleVaultDelete(file: TAbstractFile): void {
+    this.invalidateWhiteboardPreviewPath(file.path);
     if (this.file?.path === file.path) {
       this.file = null;
       this.model = null;
@@ -614,29 +656,33 @@ export class WhiteboardView extends FileView {
   }
 
   async addExistingFileCard(file: TFile, point?: Point): Promise<void> {
-    if (!this.model || !isMarkdownFile(file) || isWhiteboardPath(file.path)) {
+    if (!this.model || !isMarkdownFile(file) || file.path === this.file?.path) {
       return;
     }
 
     if (this.model.cards.some((card) => card.path === file.path)) {
-      new Notice("Note is already on this whiteboard.");
+      new Notice("File is already on this whiteboard.");
       return;
     }
 
     this.syncCardDefaultsFromPluginSettings();
     const existingIds = new Set(this.model.cards.map((card) => card.id));
     const position = snapPoint(point ?? findOpenPosition(this.model.cards, this.model.settings, this.model.viewport), this.model.settings, true);
+    const isWhiteboard = isWhiteboardPath(file.path);
     const card: WhiteboardCard = {
       id: makeCardId(file.path, existingIds),
-      type: "note",
+      type: isWhiteboard ? "whiteboard" : "note",
       path: file.path,
+      title: isWhiteboard ? whiteboardTitleFromPath(file.path) : undefined,
       x: position.x,
       y: position.y,
       z: this.nextZ()
     };
 
     this.model.cards.push(card);
-    this.notes.set(file.path, parseNoteDocument(file.path, await this.app.vault.read(file)));
+    if (card.type === "note") {
+      this.notes.set(file.path, parseNoteDocument(file.path, await this.app.vault.read(file)));
+    }
     this.selectedCardId = card.id;
     await this.saveBoardNow();
     this.renderNewCards([card]);
@@ -691,7 +737,7 @@ export class WhiteboardView extends FileView {
         id: makeCardId(file.path, existingIds),
         type: isWhiteboardPath(file.path) ? "whiteboard" : "note",
         path: file.path,
-        title: isWhiteboardPath(file.path) ? basename(file.path) : undefined,
+        title: isWhiteboardPath(file.path) ? whiteboardTitleFromPath(file.path) : undefined,
         x: position.x,
         y: position.y,
         z: this.nextZ() + added
@@ -756,7 +802,7 @@ export class WhiteboardView extends FileView {
     }
 
     if (this.model.cards.some((card) => card.path === boardFile?.path)) {
-      await this.plugin.openWhiteboardFile(boardFile);
+      await this.plugin.openWhiteboardFile(boardFile, { sourceLeaf: this.leaf });
       return;
     }
 
@@ -1953,9 +1999,10 @@ export class WhiteboardView extends FileView {
 
     scope.registerDomEvent(cardEl, "pointerdown", (event) => this.handleCardPointerDown(event, card), { capture: true });
     scope.registerDomEvent(cardEl, "contextmenu", (event) => this.handleCardContextMenu(event, card), { capture: true });
-    scope.registerDomEvent(cardEl, "dblclick", () => {
+    scope.registerDomEvent(cardEl, "dblclick", (event) => {
       if (card.type === "whiteboard") {
-        void this.openWhiteboardCard(card);
+        event.preventDefault();
+        void this.openWhiteboardCard(card, event.metaKey || event.ctrlKey);
       }
     });
   }
@@ -2108,20 +2155,137 @@ export class WhiteboardView extends FileView {
     return Boolean(card.path) && !card.missing;
   }
 
-  private renderWhiteboardCard(scope: Component, cardEl: HTMLElement, card: WhiteboardCard): void {
+  private renderWhiteboardCard(_scope: Component, cardEl: HTMLElement, card: WhiteboardCard): void {
     const content = cardEl.createDiv({ cls: "whiteboard-card-content whiteboard-subboard-card" });
-    content.createDiv({ cls: "whiteboard-subboard-kicker", text: "Whiteboard" });
-    content.createDiv({ cls: "whiteboard-subboard-title", text: card.title ?? (card.path ? whiteboardTitleFromPath(card.path) : "Sub-whiteboard") });
-    content.createDiv({ cls: "whiteboard-subboard-path", text: card.path ?? "" });
-    const openButton = content.createEl("button", {
-      cls: "whiteboard-subboard-open",
-      attr: { type: "button" },
-      text: "Open"
-    });
-    scope.registerDomEvent(openButton, "click", (event) => {
-      event.stopPropagation();
-      void this.openWhiteboardCard(card);
-    });
+    this.renderWhiteboardCardPreview(content, card);
+  }
+
+  private renderWhiteboardCardPreview(content: HTMLElement, card: WhiteboardCard): void {
+    content.empty();
+    const preview = this.cachedWhiteboardPreview(card);
+    if (!preview) {
+      this.renderWhiteboardPreviewShell(content, {
+        path: card.path ?? "",
+        title: this.whiteboardCardFallbackTitle(card),
+        noteCount: 0,
+        whiteboardCount: 0,
+        items: [],
+        state: card.path ? "loading" : "missing"
+      });
+      void this.loadWhiteboardCardPreview(card);
+      return;
+    }
+
+    this.renderWhiteboardPreviewShell(content, preview);
+  }
+
+  private renderWhiteboardPreviewShell(content: HTMLElement, preview: WhiteboardPreview): void {
+    content.setAttr("data-preview-state", preview.state);
+
+    const header = content.createDiv({ cls: "whiteboard-subboard-header" });
+    const icon = header.createSpan({ cls: "whiteboard-subboard-icon" });
+    setIcon(icon, "map");
+    header.createDiv({ cls: "whiteboard-subboard-title", text: preview.title });
+
+    const stats = content.createDiv({ cls: "whiteboard-subboard-stats" });
+    if (preview.state === "missing") {
+      stats.setText("Backing whiteboard is missing");
+    } else if (preview.state === "loading") {
+      stats.setText("Loading preview...");
+    } else {
+      stats.setText(`${formatCount(preview.noteCount, "card")}, ${formatCount(preview.whiteboardCount, "whiteboard")}`);
+    }
+
+    if (preview.state === "missing" || preview.state === "loading") {
+      return;
+    }
+    if (preview.items.length === 0) {
+      content.createDiv({ cls: "whiteboard-subboard-empty", text: "No cards yet" });
+      return;
+    }
+
+    const grid = content.createDiv({ cls: "whiteboard-subboard-grid" });
+    for (const item of preview.items) {
+      const chip = grid.createDiv({
+        cls: "whiteboard-subboard-chip",
+        attr: { "data-preview-item-type": item.type },
+        text: item.label
+      });
+      if (item.color) {
+        chip.setAttr("data-color", item.color);
+      }
+      if (item.fillColor?.trim()) {
+        chip.style.setProperty("--whiteboard-subboard-chip-fill", item.fillColor.trim());
+        chip.setAttr("data-color", "custom");
+      }
+    }
+  }
+
+  private cachedWhiteboardPreview(card: WhiteboardCard): WhiteboardPreview | null {
+    if (!card.path) {
+      return {
+        path: "",
+        title: this.whiteboardCardFallbackTitle(card),
+        noteCount: 0,
+        whiteboardCount: 0,
+        items: [],
+        state: "missing"
+      };
+    }
+    const file = getFile(this.app, card.path);
+    if (!file) {
+      return {
+        path: card.path,
+        title: this.whiteboardCardFallbackTitle(card),
+        noteCount: 0,
+        whiteboardCount: 0,
+        items: [],
+        state: "missing"
+      };
+    }
+    const cached = this.whiteboardPreviewCache.get(card.path);
+    return cached && cached.mtime === file.stat.mtime ? cached.preview : null;
+  }
+
+  private async loadWhiteboardCardPreview(card: WhiteboardCard): Promise<void> {
+    if (!card.path) {
+      return;
+    }
+    const file = getFile(this.app, card.path);
+    if (!file) {
+      this.refreshWhiteboardCardsForPath(card.path);
+      return;
+    }
+
+    const path = card.path;
+    const mtime = file.stat.mtime;
+    let preview: WhiteboardPreview;
+    try {
+      preview = await loadWhiteboardPreview(this.app, path, this.plugin.settings, WHITEBOARD_PREVIEW_ITEM_LIMIT);
+    } catch (error) {
+      console.error("Failed to load whiteboard preview", error);
+      return;
+    }
+    this.whiteboardPreviewCache.set(path, { mtime, preview });
+
+    const currentCard = this.findCard(card.id);
+    if (!currentCard || currentCard.path !== path) {
+      return;
+    }
+    this.refreshWhiteboardCardPreview(currentCard);
+  }
+
+  private refreshWhiteboardCardPreview(card: WhiteboardCard): void {
+    const cardEl = this.cardElements.get(card.id);
+    const content = cardEl?.querySelector(".whiteboard-subboard-card");
+    if (!(content instanceof HTMLElement)) {
+      return;
+    }
+    this.renderWhiteboardCardPreview(content, card);
+  }
+
+  private whiteboardCardFallbackTitle(card: WhiteboardCard): string {
+    return card.title ?? (card.path ? whiteboardTitleFromPath(card.path) : "Sub-whiteboard");
   }
 
   private renderNoteCard(scope: Component, cardEl: HTMLElement, card: WhiteboardCard): void {
@@ -2534,7 +2698,7 @@ export class WhiteboardView extends FileView {
     }
 
     if (allowWikiResolution) {
-      const resolved = resolveWikiTarget(clean, this.model.folderPath);
+      const resolved = resolveWikiTargetWithApp(this.app, clean, this.model.filePath, this.model.folderPath);
       const resolvedFile = getFile(this.app, resolved);
       if (resolvedFile) {
         return resolvedFile.path;
@@ -3264,6 +3428,13 @@ export class WhiteboardView extends FileView {
         }
       });
     });
+    if (card.type === "whiteboard") {
+      menu.addItem((item) => {
+        item.setTitle("Open whiteboard in new tab").setIcon("panel-right-open").onClick(() => {
+          void this.openWhiteboardCard(card, true);
+        });
+      });
+    }
     if (card.type === "note") {
       this.addModeMenuItems(menu, [card], card.id);
       menu.addSeparator();
@@ -5227,7 +5398,9 @@ export class WhiteboardView extends FileView {
     const activeCard = activeCardId ? this.findCard(activeCardId) : null;
     const activeDraft = activeCard?.path ? this.notes.get(activeCard.path)?.body : undefined;
 
-    const changed = syncModelLinksFromWhiteboardMarkdown(content, this.model);
+    const changed = syncModelLinksFromWhiteboardMarkdown(content, this.model, {
+      resolveLinkTarget: (target, sourcePath, folderPath) => resolveWikiTargetWithApp(this.app, target, sourcePath, folderPath)
+    });
     if (!changed) {
       return false;
     }
@@ -5318,13 +5491,14 @@ export class WhiteboardView extends FileView {
     this.refreshCardChrome(card);
   }
 
-  private async openWhiteboardCard(card: WhiteboardCard): Promise<void> {
+  private async openWhiteboardCard(card: WhiteboardCard, newTab = false): Promise<void> {
     if (!card.path) {
       return;
     }
     const file = getFile(this.app, card.path);
     if (file) {
-      await this.plugin.openWhiteboardFile(file);
+      await this.flushAllSaves();
+      await this.plugin.openWhiteboardFile(file, { sourceLeaf: this.leaf, newTab });
     }
   }
 
@@ -5765,6 +5939,31 @@ export class WhiteboardView extends FileView {
     if (changed) {
       this.renderEdges();
       this.applySelectionClasses();
+    }
+  }
+
+  private refreshWhiteboardCardsForPath(path: string): void {
+    if (!this.model) {
+      return;
+    }
+    let changed = false;
+    for (const card of this.model.cards) {
+      if (card.path !== path || card.type !== "whiteboard") {
+        continue;
+      }
+      this.refreshWhiteboardCardPreview(card);
+      changed = true;
+    }
+    if (changed) {
+      this.applySelectionClasses();
+    }
+  }
+
+  private invalidateWhiteboardPreviewPath(path: string): void {
+    for (const cachedPath of Array.from(this.whiteboardPreviewCache.keys())) {
+      if (cachedPath === path || cachedPath.startsWith(`${path}/`)) {
+        this.whiteboardPreviewCache.delete(cachedPath);
+      }
     }
   }
 

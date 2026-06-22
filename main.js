@@ -26,7 +26,7 @@ __export(main_exports, {
   default: () => WhiteboardPlugin
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian8 = require("obsidian");
+var import_obsidian9 = require("obsidian");
 
 // node_modules/monkey-around/dist/index.mjs
 function around(obj, factories) {
@@ -1405,7 +1405,7 @@ function clampNumber(value, min, max) {
 var VIEW_TYPE_WHITEBOARD = "whiteboard-view";
 
 // src/features/whiteboard/view.ts
-var import_obsidian7 = require("obsidian");
+var import_obsidian8 = require("obsidian");
 
 // src/features/whiteboard/layout.ts
 function snap(value, gridSize) {
@@ -1921,6 +1921,23 @@ function resolveWikiTarget(target, boardFolder) {
   }
   return joinVaultPath(boardFolder, withExtension);
 }
+function resolveWikiTargetWithApp(app, target, sourcePath, boardFolder) {
+  const cleanTarget = target.split("#")[0].trim();
+  const metadataTarget = app.metadataCache.getFirstLinkpathDest(cleanTarget, sourcePath);
+  if (metadataTarget) {
+    return metadataTarget.path;
+  }
+  const boardRelativePath = resolveWikiTargetRelativeToFolder(cleanTarget, boardFolder);
+  const boardRelativeFile = getFile(app, boardRelativePath);
+  if (boardRelativeFile) {
+    return boardRelativeFile.path;
+  }
+  return resolveWikiTarget(cleanTarget, boardFolder);
+}
+function resolveWikiTargetRelativeToFolder(target, boardFolder) {
+  const withExtension = target.endsWith(".md") ? target : `${target}.md`;
+  return joinVaultPath(boardFolder, withExtension);
+}
 function pathToWikiTarget(path, boardFolder) {
   const normalized = (0, import_obsidian4.normalizePath)(path);
   const folderPrefix = boardFolder.length > 0 ? `${boardFolder}/` : "";
@@ -2023,18 +2040,19 @@ function createEmptyWhiteboardContent(filePath, settings) {
   };
   return serializeWhiteboard("", model);
 }
-function parseWhiteboard(content, filePath, globalSettings) {
-  var _a;
+function parseWhiteboard(content, filePath, globalSettings, options = {}) {
+  var _a, _b;
   const folderPath = parentPath(filePath);
   const split = splitFrontmatter(content);
   const bodyWithoutLayout = removeLayoutBlock(split.body);
   const layout = parseLayout(split.body);
   const settings = boardSettingsFromFrontmatter(split.frontmatter, globalSettings);
   const title = (_a = firstHeading(bodyWithoutLayout)) != null ? _a : whiteboardTitleFromPath(filePath);
-  const markdownCards = parseCardsSection(bodyWithoutLayout, folderPath);
+  const resolveLinkTarget = (_b = options.resolveLinkTarget) != null ? _b : defaultLinkResolver;
+  const markdownCards = parseCardsSection(bodyWithoutLayout, filePath, folderPath, resolveLinkTarget);
   const layoutCards = Array.isArray(layout.cards) ? layout.cards.filter(isLayoutCard) : [];
   const cards = reconcileCards(markdownCards, layoutCards, settings);
-  const markdownConnections = parseConnectionsSection(bodyWithoutLayout, folderPath);
+  const markdownConnections = parseConnectionsSection(bodyWithoutLayout, filePath, folderPath, resolveLinkTarget);
   const layoutEdges = Array.isArray(layout.edges) ? layout.edges.filter(isLayoutEdge) : [];
   const edges = reconcileEdges(markdownConnections, layoutEdges, cards, settings);
   return {
@@ -2069,10 +2087,12 @@ ${frontmatter}
 ---
 ${body}`;
 }
-function syncModelLinksFromWhiteboardMarkdown(existingContent, model) {
+function syncModelLinksFromWhiteboardMarkdown(existingContent, model, options = {}) {
+  var _a;
   const split = splitFrontmatter(existingContent);
   const bodyWithoutLayout = removeLayoutBlock(split.body);
-  const markdownCards = parseCardsSection(bodyWithoutLayout, model.folderPath);
+  const resolveLinkTarget = (_a = options.resolveLinkTarget) != null ? _a : defaultLinkResolver;
+  const markdownCards = parseCardsSection(bodyWithoutLayout, model.filePath, model.folderPath, resolveLinkTarget);
   if (markdownCards === null) {
     return false;
   }
@@ -2080,7 +2100,7 @@ function syncModelLinksFromWhiteboardMarkdown(existingContent, model) {
   model.cards = reconcileCards(markdownCards, model.cards, model.settings);
   const cardIds = new Set(model.cards.map((card) => card.id));
   model.edges = model.edges.filter((edge) => cardIds.has(edge.from) && cardIds.has(edge.to));
-  const markdownConnections = parseConnectionsSection(bodyWithoutLayout, model.folderPath);
+  const markdownConnections = parseConnectionsSection(bodyWithoutLayout, model.filePath, model.folderPath, resolveLinkTarget);
   if (markdownConnections !== null) {
     model.edges = reconcileEdges(markdownConnections, model.edges, model.cards, model.settings);
   }
@@ -2213,7 +2233,7 @@ function parseLayout(body) {
 function removeLayoutBlock(body) {
   return body.replace(LAYOUT_BLOCK_RE, "").trimEnd();
 }
-function parseCardsSection(body, folderPath) {
+function parseCardsSection(body, sourcePath, folderPath, resolveLinkTarget) {
   var _a;
   const section = extractSection(body, "Cards");
   if (section === null) {
@@ -2228,7 +2248,7 @@ function parseCardsSection(body, folderPath) {
     let match = linkRe.exec(line);
     while (match) {
       links.push({
-        path: resolveWikiTarget(match[1], folderPath),
+        path: resolveLinkTarget(match[1], sourcePath, folderPath),
         id: cardId,
         alias: match[2]
       });
@@ -2237,7 +2257,7 @@ function parseCardsSection(body, folderPath) {
   }
   return links;
 }
-function parseConnectionsSection(body, folderPath) {
+function parseConnectionsSection(body, sourcePath, folderPath, resolveLinkTarget) {
   const section = extractSection(body, "Connections");
   if (section === null) {
     return null;
@@ -2251,12 +2271,15 @@ function parseConnectionsSection(body, folderPath) {
     }
     const labelMatch = /\]\]:\s*(.*?)\s*\[\[/.exec(line);
     connections.push({
-      fromPath: resolveWikiTarget(matches[0][1], folderPath),
-      toPath: resolveWikiTarget(matches[1][1], folderPath),
+      fromPath: resolveLinkTarget(matches[0][1], sourcePath, folderPath),
+      toPath: resolveLinkTarget(matches[1][1], sourcePath, folderPath),
       label: normalizeLabel(labelMatch == null ? void 0 : labelMatch[1])
     });
   }
   return connections;
+}
+function defaultLinkResolver(target, _sourcePath, folderPath) {
+  return resolveWikiTarget(target, folderPath);
 }
 function reconcileCards(markdownCards, layoutCards, settings) {
   var _a, _b;
@@ -2618,6 +2641,69 @@ var NoteSuggestModal = class extends import_obsidian6.FuzzySuggestModal {
   }
 };
 
+// src/features/whiteboard/preview.ts
+var import_obsidian7 = require("obsidian");
+var WHITEBOARD_PREVIEW_ITEM_LIMIT = 15;
+async function loadWhiteboardPreview(app, path, settings, itemLimit = WHITEBOARD_PREVIEW_ITEM_LIMIT) {
+  const file = getFile(app, path);
+  if (!file) {
+    return missingPreview(path);
+  }
+  const content = await app.vault.cachedRead(file);
+  const model = parseWhiteboard(content, file.path, settings, {
+    resolveLinkTarget: (target, sourcePath, folderPath) => resolveWikiTargetWithApp(app, target, sourcePath, folderPath)
+  });
+  const sortedCards = [...model.cards].sort((a, b) => a.z - b.z);
+  const noteCount = sortedCards.filter((card) => card.type === "note").length;
+  const whiteboardCount = sortedCards.filter((card) => card.type === "whiteboard").length;
+  const items = sortedCards.slice(0, itemLimit).map((card) => previewItemForCard(app, card));
+  return {
+    path: file.path,
+    title: model.title || whiteboardTitleFromPath(file.path),
+    noteCount,
+    whiteboardCount,
+    items,
+    state: sortedCards.length > 0 ? "ready" : "empty"
+  };
+}
+function missingPreview(path) {
+  return {
+    path,
+    title: whiteboardTitleFromPath(path),
+    noteCount: 0,
+    whiteboardCount: 0,
+    items: [],
+    state: "missing"
+  };
+}
+function previewItemForCard(app, card) {
+  return {
+    id: card.id,
+    type: card.type === "whiteboard" ? "whiteboard" : "note",
+    label: previewLabelForCard(app, card),
+    color: card.color,
+    fillColor: card.fillColor
+  };
+}
+function previewLabelForCard(app, card) {
+  var _a, _b, _c, _d;
+  const explicitTitle = (_a = card.title) == null ? void 0 : _a.trim();
+  if (explicitTitle) {
+    return explicitTitle;
+  }
+  if (!card.path) {
+    return card.type === "whiteboard" ? "Whiteboard" : "Card";
+  }
+  const file = getFile(app, card.path);
+  if (file instanceof import_obsidian7.TFile) {
+    const heading = (_d = (_c = (_b = app.metadataCache.getFileCache(file)) == null ? void 0 : _b.headings) == null ? void 0 : _c.find((candidate) => candidate.level === 1)) == null ? void 0 : _d.heading.trim();
+    if (heading) {
+      return heading;
+    }
+  }
+  return isWhiteboardPath(card.path) ? whiteboardTitleFromPath(card.path) : basename(card.path);
+}
+
 // src/features/whiteboard/view.ts
 var EDGE_ENDPOINT_EFFECTIVE_RADIUS = 40;
 var DEFAULT_EDGE_STROKE_WIDTH = 2;
@@ -2732,7 +2818,10 @@ var EDGE_LABEL_SIZE_OPTIONS2 = [
   { label: "L", value: "large" },
   { label: "XL", value: "xlarge" }
 ];
-var WhiteboardView = class extends import_obsidian7.FileView {
+function formatCount(count, noun) {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+var WhiteboardView = class extends import_obsidian8.FileView {
   constructor(leaf, plugin) {
     super(leaf);
     this.model = null;
@@ -2786,9 +2875,11 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.selectionStyleToolboxScope = null;
     this.selectionStyleToolboxSignature = "";
     this.selectionStyleEditingElement = null;
+    this.whiteboardPreviewCache = /* @__PURE__ */ new Map();
     this.spaceDown = false;
     this.suppressNextContextMenu = false;
     this.plugin = plugin;
+    this.navigation = true;
     this.embeddedNoteLeaves = new EmbeddedNoteLeafManager(plugin.app);
     this.containerEl.addClass("whiteboard-view-container");
     this.contentEl.addClass("whiteboard-view-content");
@@ -2833,6 +2924,22 @@ var WhiteboardView = class extends import_obsidian7.FileView {
   getIcon() {
     return "layout-dashboard";
   }
+  getState() {
+    const state = super.getState();
+    if (this.file) {
+      state.file = this.file.path;
+    }
+    return state;
+  }
+  async setState(state, result) {
+    var _a, _b;
+    const previousPath = (_a = this.file) == null ? void 0 : _a.path;
+    await super.setState(state, result);
+    const nextPath = typeof state.file === "string" ? state.file : (_b = this.file) == null ? void 0 : _b.path;
+    if (nextPath && nextPath !== previousPath) {
+      result.history = true;
+    }
+  }
   onPaneMenu(menu, _source) {
     super.onPaneMenu(menu, _source);
     menu.addItem((item) => {
@@ -2865,7 +2972,9 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.file = file;
     const content = await this.app.vault.read(file);
     this.lastBoardContent = content;
-    this.model = parseWhiteboard(content, file.path, this.plugin.settings);
+    this.model = parseWhiteboard(content, file.path, this.plugin.settings, {
+      resolveLinkTarget: (target, sourcePath, folderPath) => resolveWikiTargetWithApp(this.app, target, sourcePath, folderPath)
+    });
     await this.loadNotes();
     if (this.model.settings.autoInclude === "current-folder") {
       await this.autoAddFolderNotes(false);
@@ -2881,11 +2990,17 @@ var WhiteboardView = class extends import_obsidian7.FileView {
   }
   handleVaultModify(file) {
     var _a;
-    if (!(file instanceof import_obsidian7.TFile) || !this.file || !this.model) {
+    if (!(file instanceof import_obsidian8.TFile) || !this.file || !this.model) {
       return;
     }
     if (file.path === this.file.path) {
       this.scheduleBoardDiskSync();
+      return;
+    }
+    const whiteboardCardPathChanged = this.model.cards.some((card) => card.path === file.path && card.type === "whiteboard");
+    if (whiteboardCardPathChanged) {
+      this.invalidateWhiteboardPreviewPath(file.path);
+      this.refreshWhiteboardCardsForPath(file.path);
       return;
     }
     const cardPathChanged = this.model.cards.some((card) => card.path === file.path && card.type === "note");
@@ -2910,7 +3025,9 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       return;
     }
     const newPath = file.path;
-    if (((_a = this.file) == null ? void 0 : _a.path) === oldPath && file instanceof import_obsidian7.TFile) {
+    this.invalidateWhiteboardPreviewPath(oldPath);
+    this.invalidateWhiteboardPreviewPath(newPath);
+    if (((_a = this.file) == null ? void 0 : _a.path) === oldPath && file instanceof import_obsidian8.TFile) {
       this.file = file;
       this.model.filePath = file.path;
       this.model.folderPath = parentPath(file.path);
@@ -2947,6 +3064,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
   }
   handleVaultDelete(file) {
     var _a;
+    this.invalidateWhiteboardPreviewPath(file.path);
     if (((_a = this.file) == null ? void 0 : _a.path) === file.path) {
       this.file = null;
       this.model = null;
@@ -3010,26 +3128,31 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.renderNewCards([card]);
   }
   async addExistingFileCard(file, point) {
-    if (!this.model || !isMarkdownFile(file) || isWhiteboardPath(file.path)) {
+    var _a;
+    if (!this.model || !isMarkdownFile(file) || file.path === ((_a = this.file) == null ? void 0 : _a.path)) {
       return;
     }
     if (this.model.cards.some((card2) => card2.path === file.path)) {
-      new import_obsidian7.Notice("Note is already on this whiteboard.");
+      new import_obsidian8.Notice("File is already on this whiteboard.");
       return;
     }
     this.syncCardDefaultsFromPluginSettings();
     const existingIds = new Set(this.model.cards.map((card2) => card2.id));
     const position = snapPoint(point != null ? point : findOpenPosition(this.model.cards, this.model.settings, this.model.viewport), this.model.settings, true);
+    const isWhiteboard = isWhiteboardPath(file.path);
     const card = {
       id: makeCardId(file.path, existingIds),
-      type: "note",
+      type: isWhiteboard ? "whiteboard" : "note",
       path: file.path,
+      title: isWhiteboard ? whiteboardTitleFromPath(file.path) : void 0,
       x: position.x,
       y: position.y,
       z: this.nextZ()
     };
     this.model.cards.push(card);
-    this.notes.set(file.path, parseNoteDocument(file.path, await this.app.vault.read(file)));
+    if (card.type === "note") {
+      this.notes.set(file.path, parseNoteDocument(file.path, await this.app.vault.read(file)));
+    }
     this.selectedCardId = card.id;
     await this.saveBoardNow();
     this.renderNewCards([card]);
@@ -3049,7 +3172,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       return isMarkdownFile(file) && file.path !== ((_a = this.file) == null ? void 0 : _a.path);
     });
     if (candidates.length === 0) {
-      new import_obsidian7.Notice("Drop a Markdown note to add it to this whiteboard.");
+      new import_obsidian8.Notice("Drop a Markdown note to add it to this whiteboard.");
       return;
     }
     const existingByPath = new Map(this.model.cards.filter((card) => card.path).map((card) => [card.path, card]));
@@ -3080,7 +3203,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
         id: makeCardId(file.path, existingIds),
         type: isWhiteboardPath(file.path) ? "whiteboard" : "note",
         path: file.path,
-        title: isWhiteboardPath(file.path) ? basename(file.path) : void 0,
+        title: isWhiteboardPath(file.path) ? whiteboardTitleFromPath(file.path) : void 0,
         x: position.x,
         y: position.y,
         z: this.nextZ() + added
@@ -3100,7 +3223,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     }
     if (added === 0) {
       this.applySelectionClasses();
-      new import_obsidian7.Notice("That note is already on this whiteboard.");
+      new import_obsidian8.Notice("That note is already on this whiteboard.");
       return;
     }
     await this.saveBoardNow();
@@ -3135,7 +3258,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       boardFile = await this.app.vault.create(boardPath, createEmptyWhiteboardContent(boardPath, this.plugin.settings));
     }
     if (this.model.cards.some((card2) => card2.path === (boardFile == null ? void 0 : boardFile.path))) {
-      await this.plugin.openWhiteboardFile(boardFile);
+      await this.plugin.openWhiteboardFile(boardFile, { sourceLeaf: this.leaf });
       return;
     }
     this.syncCardDefaultsFromPluginSettings();
@@ -3159,7 +3282,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       return;
     }
     const folder = this.file.parent;
-    if (!(folder instanceof import_obsidian7.TFolder)) {
+    if (!(folder instanceof import_obsidian8.TFolder)) {
       return;
     }
     const existingPaths = new Set(this.model.cards.map((card) => card.path).filter((path) => !!path));
@@ -3192,7 +3315,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       this.renderNewCards(addedCards);
     }
     if (showNotice) {
-      new import_obsidian7.Notice(added === 1 ? "Added 1 note." : `Added ${added} notes.`);
+      new import_obsidian8.Notice(added === 1 ? "Added 1 note." : `Added ${added} notes.`);
     }
   }
   async toggleAutoIncludeCurrentFolder() {
@@ -3278,7 +3401,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       this.contentEl.createDiv({ cls: "whiteboard-empty", text: "Open a .whiteboard.md file." });
       return;
     }
-    const scope = new import_obsidian7.Component();
+    const scope = new import_obsidian8.Component();
     this.renderScope = scope;
     scope.load();
     this.rootEl = this.contentEl.createDiv({ cls: "whiteboard-root" });
@@ -3396,7 +3519,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       button.setAttr("data-whiteboard-action", options.action);
     }
     button.toggleClass("is-active", (options == null ? void 0 : options.active) === true);
-    (0, import_obsidian7.setIcon)(button, icon);
+    (0, import_obsidian8.setIcon)(button, icon);
     scope.registerDomEvent(button, "click", (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -3425,7 +3548,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     }
     this.unloadSelectionStyleToolbox();
     this.selectionStyleToolboxSignature = signature;
-    const scope = this.renderScope.addChild(new import_obsidian7.Component());
+    const scope = this.renderScope.addChild(new import_obsidian8.Component());
     this.selectionStyleToolboxScope = scope;
     const toolbox = this.viewportEl.createDiv({ cls: "whiteboard-selection-style-toolbox" });
     this.selectionStyleToolboxEl = toolbox;
@@ -3820,7 +3943,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       return;
     }
     (_a = this.canvasSettingsContentScope) == null ? void 0 : _a.unload();
-    const scope = new import_obsidian7.Component();
+    const scope = new import_obsidian8.Component();
     this.canvasSettingsContentScope = scope;
     scope.load();
     panel.empty();
@@ -4199,9 +4322,10 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.refreshCardConnectors(card);
     scope.registerDomEvent(cardEl, "pointerdown", (event) => this.handleCardPointerDown(event, card), { capture: true });
     scope.registerDomEvent(cardEl, "contextmenu", (event) => this.handleCardContextMenu(event, card), { capture: true });
-    scope.registerDomEvent(cardEl, "dblclick", () => {
+    scope.registerDomEvent(cardEl, "dblclick", (event) => {
       if (card.type === "whiteboard") {
-        void this.openWhiteboardCard(card);
+        event.preventDefault();
+        void this.openWhiteboardCard(card, event.metaKey || event.ctrlKey);
       }
     });
   }
@@ -4210,7 +4334,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     if (oldScope) {
       parent.removeChild(oldScope);
     }
-    const chromeScope = parent.addChild(new import_obsidian7.Component());
+    const chromeScope = parent.addChild(new import_obsidian8.Component());
     this.cardChromeScopes.set(cardId, chromeScope);
     return chromeScope;
   }
@@ -4290,7 +4414,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       cls: "whiteboard-card-menu-button",
       attr: { type: "button", "aria-label": "Card menu" }
     });
-    (0, import_obsidian7.setIcon)(menuButton, "ellipsis-vertical");
+    (0, import_obsidian8.setIcon)(menuButton, "ellipsis-vertical");
     scope.registerDomEvent(menuButton, "click", (event) => {
       event.stopPropagation();
       const cards = this.isCardSelected(card.id) && this.selectedCardIds.size > 1 ? this.selectedCards() : [card];
@@ -4325,7 +4449,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     if (!this.canConnectCard(card)) {
       return;
     }
-    const connectorScope = this.renderScope.addChild(new import_obsidian7.Component());
+    const connectorScope = this.renderScope.addChild(new import_obsidian8.Component());
     this.cardConnectorScopes.set(card.id, connectorScope);
     for (const side of ["top", "right", "bottom", "left"]) {
       const connector = cardEl.createEl("button", {
@@ -4342,21 +4466,127 @@ var WhiteboardView = class extends import_obsidian7.FileView {
   canConnectCard(card) {
     return Boolean(card.path) && !card.missing;
   }
-  renderWhiteboardCard(scope, cardEl, card) {
-    var _a, _b;
+  renderWhiteboardCard(_scope, cardEl, card) {
     const content = cardEl.createDiv({ cls: "whiteboard-card-content whiteboard-subboard-card" });
-    content.createDiv({ cls: "whiteboard-subboard-kicker", text: "Whiteboard" });
-    content.createDiv({ cls: "whiteboard-subboard-title", text: (_a = card.title) != null ? _a : card.path ? whiteboardTitleFromPath(card.path) : "Sub-whiteboard" });
-    content.createDiv({ cls: "whiteboard-subboard-path", text: (_b = card.path) != null ? _b : "" });
-    const openButton = content.createEl("button", {
-      cls: "whiteboard-subboard-open",
-      attr: { type: "button" },
-      text: "Open"
-    });
-    scope.registerDomEvent(openButton, "click", (event) => {
-      event.stopPropagation();
-      void this.openWhiteboardCard(card);
-    });
+    this.renderWhiteboardCardPreview(content, card);
+  }
+  renderWhiteboardCardPreview(content, card) {
+    var _a;
+    content.empty();
+    const preview = this.cachedWhiteboardPreview(card);
+    if (!preview) {
+      this.renderWhiteboardPreviewShell(content, {
+        path: (_a = card.path) != null ? _a : "",
+        title: this.whiteboardCardFallbackTitle(card),
+        noteCount: 0,
+        whiteboardCount: 0,
+        items: [],
+        state: card.path ? "loading" : "missing"
+      });
+      void this.loadWhiteboardCardPreview(card);
+      return;
+    }
+    this.renderWhiteboardPreviewShell(content, preview);
+  }
+  renderWhiteboardPreviewShell(content, preview) {
+    var _a;
+    content.setAttr("data-preview-state", preview.state);
+    const header = content.createDiv({ cls: "whiteboard-subboard-header" });
+    const icon = header.createSpan({ cls: "whiteboard-subboard-icon" });
+    (0, import_obsidian8.setIcon)(icon, "map");
+    header.createDiv({ cls: "whiteboard-subboard-title", text: preview.title });
+    const stats = content.createDiv({ cls: "whiteboard-subboard-stats" });
+    if (preview.state === "missing") {
+      stats.setText("Backing whiteboard is missing");
+    } else if (preview.state === "loading") {
+      stats.setText("Loading preview...");
+    } else {
+      stats.setText(`${formatCount(preview.noteCount, "card")}, ${formatCount(preview.whiteboardCount, "whiteboard")}`);
+    }
+    if (preview.state === "missing" || preview.state === "loading") {
+      return;
+    }
+    if (preview.items.length === 0) {
+      content.createDiv({ cls: "whiteboard-subboard-empty", text: "No cards yet" });
+      return;
+    }
+    const grid = content.createDiv({ cls: "whiteboard-subboard-grid" });
+    for (const item of preview.items) {
+      const chip = grid.createDiv({
+        cls: "whiteboard-subboard-chip",
+        attr: { "data-preview-item-type": item.type },
+        text: item.label
+      });
+      if (item.color) {
+        chip.setAttr("data-color", item.color);
+      }
+      if ((_a = item.fillColor) == null ? void 0 : _a.trim()) {
+        chip.style.setProperty("--whiteboard-subboard-chip-fill", item.fillColor.trim());
+        chip.setAttr("data-color", "custom");
+      }
+    }
+  }
+  cachedWhiteboardPreview(card) {
+    if (!card.path) {
+      return {
+        path: "",
+        title: this.whiteboardCardFallbackTitle(card),
+        noteCount: 0,
+        whiteboardCount: 0,
+        items: [],
+        state: "missing"
+      };
+    }
+    const file = getFile(this.app, card.path);
+    if (!file) {
+      return {
+        path: card.path,
+        title: this.whiteboardCardFallbackTitle(card),
+        noteCount: 0,
+        whiteboardCount: 0,
+        items: [],
+        state: "missing"
+      };
+    }
+    const cached = this.whiteboardPreviewCache.get(card.path);
+    return cached && cached.mtime === file.stat.mtime ? cached.preview : null;
+  }
+  async loadWhiteboardCardPreview(card) {
+    if (!card.path) {
+      return;
+    }
+    const file = getFile(this.app, card.path);
+    if (!file) {
+      this.refreshWhiteboardCardsForPath(card.path);
+      return;
+    }
+    const path = card.path;
+    const mtime = file.stat.mtime;
+    let preview;
+    try {
+      preview = await loadWhiteboardPreview(this.app, path, this.plugin.settings, WHITEBOARD_PREVIEW_ITEM_LIMIT);
+    } catch (error) {
+      console.error("Failed to load whiteboard preview", error);
+      return;
+    }
+    this.whiteboardPreviewCache.set(path, { mtime, preview });
+    const currentCard = this.findCard(card.id);
+    if (!currentCard || currentCard.path !== path) {
+      return;
+    }
+    this.refreshWhiteboardCardPreview(currentCard);
+  }
+  refreshWhiteboardCardPreview(card) {
+    const cardEl = this.cardElements.get(card.id);
+    const content = cardEl == null ? void 0 : cardEl.querySelector(".whiteboard-subboard-card");
+    if (!(content instanceof HTMLElement)) {
+      return;
+    }
+    this.renderWhiteboardCardPreview(content, card);
+  }
+  whiteboardCardFallbackTitle(card) {
+    var _a;
+    return (_a = card.title) != null ? _a : card.path ? whiteboardTitleFromPath(card.path) : "Sub-whiteboard";
   }
   renderNoteCard(scope, cardEl, card) {
     const content = cardEl.createDiv({ cls: "whiteboard-card-content" });
@@ -4417,7 +4647,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     if (note.body.trim().length === 0) {
       preview.setText("Start writing...");
     } else {
-      void import_obsidian7.MarkdownRenderer.render(this.app, note.body, preview, note.path, scope);
+      void import_obsidian8.MarkdownRenderer.render(this.app, note.body, preview, note.path, scope);
     }
   }
   renderActiveNoteEditor(scope, content, card, note) {
@@ -4707,13 +4937,13 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     if (fromSystemPath) {
       return fromSystemPath;
     }
-    const normalized = (0, import_obsidian7.normalizePath)(clean);
+    const normalized = (0, import_obsidian8.normalizePath)(clean);
     const exactFile = getFile(this.app, normalized);
     if (exactFile) {
       return exactFile.path;
     }
     if (allowWikiResolution) {
-      const resolved = resolveWikiTarget(clean, this.model.folderPath);
+      const resolved = resolveWikiTargetWithApp(this.app, clean, this.model.filePath, this.model.folderPath);
       const resolvedFile = getFile(this.app, resolved);
       if (resolvedFile) {
         return resolvedFile.path;
@@ -4754,8 +4984,8 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     if (!getBasePath) {
       return null;
     }
-    const basePath = (0, import_obsidian7.normalizePath)(getBasePath.call(this.app.vault.adapter));
-    const normalizedCandidate = (0, import_obsidian7.normalizePath)(candidate);
+    const basePath = (0, import_obsidian8.normalizePath)(getBasePath.call(this.app.vault.adapter));
+    const normalizedCandidate = (0, import_obsidian8.normalizePath)(candidate);
     if (normalizedCandidate === basePath) {
       return null;
     }
@@ -4763,7 +4993,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     if (!normalizedCandidate.startsWith(prefix)) {
       return null;
     }
-    const vaultPath = (0, import_obsidian7.normalizePath)(normalizedCandidate.slice(prefix.length));
+    const vaultPath = (0, import_obsidian8.normalizePath)(normalizedCandidate.slice(prefix.length));
     const file = getFile(this.app, vaultPath);
     return file ? file.path : null;
   }
@@ -5308,7 +5538,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     });
   }
   buildCanvasMenu(point) {
-    const menu = new import_obsidian7.Menu();
+    const menu = new import_obsidian8.Menu();
     menu.addItem((item) => {
       item.setTitle("New note card").setIcon("square-pen").onClick(() => {
         void this.createNoteCardAt(point);
@@ -5336,7 +5566,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     return cards.length === 1 ? this.buildSingleCardMenu(cards[0]) : this.buildMultiCardMenu(cards);
   }
   buildSingleCardMenu(card) {
-    const menu = new import_obsidian7.Menu();
+    const menu = new import_obsidian8.Menu();
     menu.addItem((item) => {
       item.setTitle(card.type === "whiteboard" ? "Open whiteboard" : "Open note").setIcon("external-link").onClick(() => {
         if (card.type === "whiteboard") {
@@ -5346,6 +5576,13 @@ var WhiteboardView = class extends import_obsidian7.FileView {
         }
       });
     });
+    if (card.type === "whiteboard") {
+      menu.addItem((item) => {
+        item.setTitle("Open whiteboard in new tab").setIcon("panel-right-open").onClick(() => {
+          void this.openWhiteboardCard(card, true);
+        });
+      });
+    }
     if (card.type === "note") {
       this.addModeMenuItems(menu, [card], card.id);
       menu.addSeparator();
@@ -5372,7 +5609,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     return menu;
   }
   buildMultiCardMenu(cards) {
-    const menu = new import_obsidian7.Menu();
+    const menu = new import_obsidian8.Menu();
     const noteCards = cards.filter((card) => card.type === "note");
     menu.addItem((item) => {
       item.setTitle(`${cards.length} cards selected`).setDisabled(true);
@@ -5443,7 +5680,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     return Boolean(target == null ? void 0 : target.closest(".whiteboard-card-embed"));
   }
   handleEmbeddedEditorMenu(_menu, info) {
-    if (!(info instanceof import_obsidian7.MarkdownView) || !this.embeddedNoteLeaves.hasMarkdownView(info)) {
+    if (!(info instanceof import_obsidian8.MarkdownView) || !this.embeddedNoteLeaves.hasMarkdownView(info)) {
       return;
     }
     this.closeActiveMenu();
@@ -6142,7 +6379,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     const nextFrom = endpoint === "from" ? targetCardId : edge.from;
     const nextTo = endpoint === "to" ? targetCardId : edge.to;
     if (targetCardId !== currentCardId && this.model.edges.some((candidate) => candidate.id !== edgeId && this.edgePairKey(candidate.from, candidate.to) === this.edgePairKey(nextFrom, nextTo))) {
-      new import_obsidian7.Notice("Cards are already connected.");
+      new import_obsidian8.Notice("Cards are already connected.");
       this.renderEdges();
       this.applySelectionClasses();
       return;
@@ -6164,7 +6401,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       return;
     }
     void this.selectEdge(edgeId).then(() => {
-      const menu = new import_obsidian7.Menu();
+      const menu = new import_obsidian8.Menu();
       menu.addItem((item) => {
         item.setTitle("Edit label").setIcon("text-cursor-input").onClick(() => {
           void this.startEdgeLabelEdit(edgeId);
@@ -6184,7 +6421,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     }
     void this.selectEdge(edgeId).then(() => {
       const edge = this.findEdge(edgeId);
-      const menu = new import_obsidian7.Menu();
+      const menu = new import_obsidian8.Menu();
       const activeArrowhead = edge ? this.resolveEdgeArrowhead(edge, endpoint) : "none";
       for (const option of EDGE_ARROWHEAD_OPTIONS) {
         menu.addItem((item) => {
@@ -6248,7 +6485,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       return false;
     }
     if (this.model.edges.some((edge) => this.edgePairKey(edge.from, edge.to) === this.edgePairKey(from, to))) {
-      new import_obsidian7.Notice("Cards are already connected.");
+      new import_obsidian8.Notice("Cards are already connected.");
       this.clearPendingConnection();
       this.applySelectionClasses();
       return false;
@@ -6665,7 +6902,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     }
     const overflow = this.cardVerticalOverflow(cardEl);
     if (overflow <= 1) {
-      new import_obsidian7.Notice("Card already fits its content.");
+      new import_obsidian8.Notice("Card already fits its content.");
       return;
     }
     const size = this.resolveCardSize(card);
@@ -6727,7 +6964,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     this.applyCardBox(card);
     this.renderEdges();
     this.applySelectionClasses();
-    new import_obsidian7.Notice("Saved card size, color, and stroke as note defaults.");
+    new import_obsidian8.Notice("Saved card size, color, and stroke as note defaults.");
   }
   syncCardDefaultsFromPluginSettings() {
     if (!this.model) {
@@ -7075,7 +7312,9 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     const activeCardId = this.activeEditorCardId;
     const activeCard = activeCardId ? this.findCard(activeCardId) : null;
     const activeDraft = (activeCard == null ? void 0 : activeCard.path) ? (_a = this.notes.get(activeCard.path)) == null ? void 0 : _a.body : void 0;
-    const changed = syncModelLinksFromWhiteboardMarkdown(content, this.model);
+    const changed = syncModelLinksFromWhiteboardMarkdown(content, this.model, {
+      resolveLinkTarget: (target, sourcePath, folderPath) => resolveWikiTargetWithApp(this.app, target, sourcePath, folderPath)
+    });
     if (!changed) {
       return false;
     }
@@ -7141,7 +7380,7 @@ var WhiteboardView = class extends import_obsidian7.FileView {
       return;
     }
     if (this.app.vault.getAbstractFileByPath(newPath)) {
-      new import_obsidian7.Notice("A file with that name already exists.");
+      new import_obsidian8.Notice("A file with that name already exists.");
       this.renamingCardId = null;
       this.pendingRenameCardId = null;
       this.refreshCardChrome(card);
@@ -7160,13 +7399,14 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     await this.saveBoardNow();
     this.refreshCardChrome(card);
   }
-  async openWhiteboardCard(card) {
+  async openWhiteboardCard(card, newTab = false) {
     if (!card.path) {
       return;
     }
     const file = getFile(this.app, card.path);
     if (file) {
-      await this.plugin.openWhiteboardFile(file);
+      await this.flushAllSaves();
+      await this.plugin.openWhiteboardFile(file, { sourceLeaf: this.leaf, newTab });
     }
   }
   async deselectAll() {
@@ -7575,6 +7815,29 @@ var WhiteboardView = class extends import_obsidian7.FileView {
     if (changed) {
       this.renderEdges();
       this.applySelectionClasses();
+    }
+  }
+  refreshWhiteboardCardsForPath(path) {
+    if (!this.model) {
+      return;
+    }
+    let changed = false;
+    for (const card of this.model.cards) {
+      if (card.path !== path || card.type !== "whiteboard") {
+        continue;
+      }
+      this.refreshWhiteboardCardPreview(card);
+      changed = true;
+    }
+    if (changed) {
+      this.applySelectionClasses();
+    }
+  }
+  invalidateWhiteboardPreviewPath(path) {
+    for (const cachedPath of Array.from(this.whiteboardPreviewCache.keys())) {
+      if (cachedPath === path || cachedPath.startsWith(`${path}/`)) {
+        this.whiteboardPreviewCache.delete(cachedPath);
+      }
     }
   }
   selectedCards() {
@@ -8444,7 +8707,7 @@ function createSvgElement2(owner, tag) {
 }
 
 // src/main.ts
-var WhiteboardPlugin = class extends import_obsidian8.Plugin {
+var WhiteboardPlugin = class extends import_obsidian9.Plugin {
   constructor() {
     super(...arguments);
     this.settings = { ...DEFAULT_SETTINGS };
@@ -8483,7 +8746,7 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
   registerWhiteboardFileOpenPatch() {
     const plugin = this;
     this.register(
-      around(import_obsidian8.WorkspaceLeaf.prototype, {
+      around(import_obsidian9.WorkspaceLeaf.prototype, {
         detach(next) {
           return function() {
             plugin.clearLeafModes(this);
@@ -8504,13 +8767,6 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
             if (plugin.getWhiteboardLeafMode(this, filePath) === "markdown") {
               return next.apply(this, [state, ...rest]);
             }
-            if (plugin.leafShowsWhiteboardFile(this, filePath)) {
-              plugin.whiteboardLeafModes[plugin.leafModeKey(this, filePath)] = "whiteboard";
-              if (state.active) {
-                plugin.app.workspace.setActiveLeaf(this, { focus: true });
-              }
-              return Promise.resolve();
-            }
             plugin.whiteboardLeafModes[plugin.leafModeKey(this, filePath)] = "whiteboard";
             return next.apply(this, [{ ...state, type: VIEW_TYPE_WHITEBOARD }, ...rest]);
           };
@@ -8521,14 +8777,14 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
   registerWhiteboardPaneMenuPatch() {
     const plugin = this;
     this.register(
-      around(import_obsidian8.MarkdownView.prototype, {
+      around(import_obsidian9.MarkdownView.prototype, {
         onPaneMenu(next) {
           return function(menu, _source) {
             const file = this.file;
-            if (file instanceof import_obsidian8.TFile && isWhiteboardPath(file.path)) {
+            if (file instanceof import_obsidian9.TFile && isWhiteboardPath(file.path)) {
               menu.addItem((item) => {
                 item.setTitle("Open whiteboard view").setIcon("layout-dashboard").setSection("open").onClick(() => {
-                  void plugin.openWhiteboardFile(file);
+                  void plugin.openWhiteboardFile(file, { sourceLeaf: this.leaf });
                 });
               });
             }
@@ -8568,19 +8824,13 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
     }
     return Boolean(target.closest(".whiteboard-view-container, .whiteboard-view-content, .whiteboard-embedded-note-root"));
   }
-  async openWhiteboardFile(file) {
+  async openWhiteboardFile(file, options = {}) {
+    var _a;
     if (!isWhiteboardPath(file.path)) {
-      new import_obsidian8.Notice("That file is not a whiteboard.");
+      new import_obsidian9.Notice("That file is not a whiteboard.");
       return;
     }
-    const existingLeaf = this.findRootWhiteboardLeafForFile(file);
-    if (existingLeaf) {
-      this.whiteboardLeafModes[this.leafModeKey(existingLeaf, file.path)] = "whiteboard";
-      await this.app.workspace.revealLeaf(existingLeaf);
-      this.app.workspace.setActiveLeaf(existingLeaf, { focus: true });
-      return;
-    }
-    const leaf = this.getTargetNoteLeaf();
+    const leaf = options.newTab ? this.app.workspace.getLeaf("tab") : (_a = options.sourceLeaf) != null ? _a : this.getTargetNoteLeaf();
     this.whiteboardLeafModes[this.leafModeKey(leaf, file.path)] = "whiteboard";
     await leaf.openFile(file, { active: true });
   }
@@ -8694,9 +8944,10 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
       id: "add-selected-file-card",
       name: "Add selected file as card",
       checkCallback: (checking) => {
+        var _a;
         const view = this.getActiveWhiteboardView();
         const file = this.app.workspace.getActiveFile();
-        if (!view || !file || !isMarkdownFile(file) || isWhiteboardPath(file.path)) {
+        if (!view || !file || !isMarkdownFile(file) || file.path === ((_a = view.file) == null ? void 0 : _a.path)) {
           return false;
         }
         if (!checking) {
@@ -8807,7 +9058,8 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
   registerFileMenu() {
     this.registerEvent(
       this.app.workspace.on("file-menu", (menu, file, source, leaf) => {
-        if (file instanceof import_obsidian8.TFolder) {
+        var _a;
+        if (file instanceof import_obsidian9.TFolder) {
           menu.addItem((item) => {
             item.setTitle("Create/open whiteboard").setIcon("layout-dashboard").onClick(() => {
               void this.createOrOpenWhiteboardForFolder(file.path);
@@ -8820,17 +9072,25 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
           });
           return;
         }
-        if (!(file instanceof import_obsidian8.TFile)) {
+        if (!(file instanceof import_obsidian9.TFile)) {
           return;
         }
         if (isWhiteboardFile(file)) {
+          const view2 = this.getActiveWhiteboardView();
+          if (view2 && file.path !== ((_a = view2.file) == null ? void 0 : _a.path)) {
+            menu.addItem((item) => {
+              item.setTitle("Add to active whiteboard").setIcon("file-plus-2").onClick(() => {
+                void view2.addExistingFileCard(file);
+              });
+            });
+          }
           const isWhiteboardPaneMenu = (leaf == null ? void 0 : leaf.view.getViewType()) === VIEW_TYPE_WHITEBOARD || (leaf == null ? void 0 : leaf.view.getViewType()) === "markdown" && this.leafViewFilePath(leaf) === file.path;
           if (isWhiteboardPaneMenu || source === "more-options" || source === "tab-header") {
             return;
           }
           menu.addItem((item) => {
             item.setTitle("Open whiteboard view").setIcon("layout-dashboard").onClick(() => {
-              void this.openWhiteboardFile(file);
+              void this.openWhiteboardFile(file, { sourceLeaf: leaf });
             });
           });
           menu.addItem((item) => {
@@ -8905,18 +9165,6 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
     const viewType = leaf.view.getViewType();
     return viewType === "markdown" || viewType === VIEW_TYPE_WHITEBOARD;
   }
-  findRootWhiteboardLeafForFile(file) {
-    let result = null;
-    this.app.workspace.iterateRootLeaves((leaf) => {
-      if (result || leaf.view.getViewType() !== VIEW_TYPE_WHITEBOARD) {
-        return;
-      }
-      if (this.leafViewFilePath(leaf) === file.path) {
-        result = leaf;
-      }
-    });
-    return result;
-  }
   switchMarkdownWhiteboardsToWhiteboard() {
     var _a;
     for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
@@ -8929,13 +9177,8 @@ var WhiteboardPlugin = class extends import_obsidian8.Plugin {
       void leaf.setViewState({ ...viewState, type: VIEW_TYPE_WHITEBOARD });
     }
   }
-  leafShowsWhiteboardFile(leaf, filePath) {
-    var _a;
-    const viewState = leaf.getViewState();
-    return viewState.type === VIEW_TYPE_WHITEBOARD && (((_a = viewState.state) == null ? void 0 : _a.file) === filePath || this.leafViewFilePath(leaf) === filePath);
-  }
   leafViewFilePath(leaf) {
     const file = leaf.view.file;
-    return file instanceof import_obsidian8.TFile ? file.path : null;
+    return file instanceof import_obsidian9.TFile ? file.path : null;
   }
 };

@@ -41,6 +41,12 @@ interface MarkdownConnection {
   label?: string;
 }
 
+export type WhiteboardLinkResolver = (target: string, sourcePath: string, folderPath: string) => string;
+
+export interface ParseWhiteboardOptions {
+  resolveLinkTarget?: WhiteboardLinkResolver;
+}
+
 interface LayoutPayload {
   version?: number;
   cards?: LayoutCardState[];
@@ -73,19 +79,25 @@ export function createEmptyWhiteboardContent(filePath: string, settings: Whitebo
   return serializeWhiteboard("", model);
 }
 
-export function parseWhiteboard(content: string, filePath: string, globalSettings: WhiteboardPluginSettings): WhiteboardModel {
+export function parseWhiteboard(
+  content: string,
+  filePath: string,
+  globalSettings: WhiteboardPluginSettings,
+  options: ParseWhiteboardOptions = {}
+): WhiteboardModel {
   const folderPath = parentPath(filePath);
   const split = splitFrontmatter(content);
   const bodyWithoutLayout = removeLayoutBlock(split.body);
   const layout = parseLayout(split.body);
   const settings = boardSettingsFromFrontmatter(split.frontmatter, globalSettings);
   const title = firstHeading(bodyWithoutLayout) ?? whiteboardTitleFromPath(filePath);
+  const resolveLinkTarget = options.resolveLinkTarget ?? defaultLinkResolver;
 
-  const markdownCards = parseCardsSection(bodyWithoutLayout, folderPath);
+  const markdownCards = parseCardsSection(bodyWithoutLayout, filePath, folderPath, resolveLinkTarget);
   const layoutCards = Array.isArray(layout.cards) ? layout.cards.filter(isLayoutCard) : [];
   const cards = reconcileCards(markdownCards, layoutCards, settings);
 
-  const markdownConnections = parseConnectionsSection(bodyWithoutLayout, folderPath);
+  const markdownConnections = parseConnectionsSection(bodyWithoutLayout, filePath, folderPath, resolveLinkTarget);
   const layoutEdges = Array.isArray(layout.edges) ? layout.edges.filter(isLayoutEdge) : [];
   const edges = reconcileEdges(markdownConnections, layoutEdges, cards, settings);
 
@@ -118,10 +130,15 @@ export function serializeWhiteboard(existingContent: string, model: WhiteboardMo
   return `---\n${frontmatter}\n---\n${body}`;
 }
 
-export function syncModelLinksFromWhiteboardMarkdown(existingContent: string, model: WhiteboardModel): boolean {
+export function syncModelLinksFromWhiteboardMarkdown(
+  existingContent: string,
+  model: WhiteboardModel,
+  options: ParseWhiteboardOptions = {}
+): boolean {
   const split = splitFrontmatter(existingContent);
   const bodyWithoutLayout = removeLayoutBlock(split.body);
-  const markdownCards = parseCardsSection(bodyWithoutLayout, model.folderPath);
+  const resolveLinkTarget = options.resolveLinkTarget ?? defaultLinkResolver;
+  const markdownCards = parseCardsSection(bodyWithoutLayout, model.filePath, model.folderPath, resolveLinkTarget);
   if (markdownCards === null) {
     return false;
   }
@@ -131,7 +148,7 @@ export function syncModelLinksFromWhiteboardMarkdown(existingContent: string, mo
   const cardIds = new Set(model.cards.map((card) => card.id));
   model.edges = model.edges.filter((edge) => cardIds.has(edge.from) && cardIds.has(edge.to));
 
-  const markdownConnections = parseConnectionsSection(bodyWithoutLayout, model.folderPath);
+  const markdownConnections = parseConnectionsSection(bodyWithoutLayout, model.filePath, model.folderPath, resolveLinkTarget);
   if (markdownConnections !== null) {
     model.edges = reconcileEdges(markdownConnections, model.edges, model.cards, model.settings);
   }
@@ -271,7 +288,12 @@ function removeLayoutBlock(body: string): string {
   return body.replace(LAYOUT_BLOCK_RE, "").trimEnd();
 }
 
-function parseCardsSection(body: string, folderPath: string): MarkdownCardLink[] | null {
+function parseCardsSection(
+  body: string,
+  sourcePath: string,
+  folderPath: string,
+  resolveLinkTarget: WhiteboardLinkResolver
+): MarkdownCardLink[] | null {
   const section = extractSection(body, "Cards");
   if (section === null) {
     return null;
@@ -286,7 +308,7 @@ function parseCardsSection(body: string, folderPath: string): MarkdownCardLink[]
     let match = linkRe.exec(line);
     while (match) {
       links.push({
-        path: resolveWikiTarget(match[1], folderPath),
+        path: resolveLinkTarget(match[1], sourcePath, folderPath),
         id: cardId,
         alias: match[2]
       });
@@ -296,7 +318,12 @@ function parseCardsSection(body: string, folderPath: string): MarkdownCardLink[]
   return links;
 }
 
-function parseConnectionsSection(body: string, folderPath: string): MarkdownConnection[] | null {
+function parseConnectionsSection(
+  body: string,
+  sourcePath: string,
+  folderPath: string,
+  resolveLinkTarget: WhiteboardLinkResolver
+): MarkdownConnection[] | null {
   const section = extractSection(body, "Connections");
   if (section === null) {
     return null;
@@ -312,12 +339,16 @@ function parseConnectionsSection(body: string, folderPath: string): MarkdownConn
     }
     const labelMatch = /\]\]:\s*(.*?)\s*\[\[/.exec(line);
     connections.push({
-      fromPath: resolveWikiTarget(matches[0][1], folderPath),
-      toPath: resolveWikiTarget(matches[1][1], folderPath),
+      fromPath: resolveLinkTarget(matches[0][1], sourcePath, folderPath),
+      toPath: resolveLinkTarget(matches[1][1], sourcePath, folderPath),
       label: normalizeLabel(labelMatch?.[1])
     });
   }
   return connections;
+}
+
+function defaultLinkResolver(target: string, _sourcePath: string, folderPath: string): string {
+  return resolveWikiTarget(target, folderPath);
 }
 
 function reconcileCards(markdownCards: MarkdownCardLink[] | null, layoutCards: LayoutCardState[], settings: BoardSettings): WhiteboardCard[] {

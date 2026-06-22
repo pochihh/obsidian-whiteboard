@@ -2007,6 +2007,19 @@ function defaultWhiteboardPathForFolder(folderPath, fixedName, mode) {
   const folderName = folderPath === "" ? "Whiteboard" : fileName(folderPath);
   return joinVaultPath(folderPath, `${folderName}.whiteboard.md`);
 }
+function uniqueChildWhiteboardFolder(app, parentFolderPath, baseName, fixedName, mode) {
+  const cleanBase = sanitizeFileName(baseName);
+  let index = 1;
+  while (true) {
+    const folderName = index === 1 ? cleanBase : `${cleanBase} ${index}`;
+    const folderPath = joinVaultPath(parentFolderPath, folderName);
+    const boardPath = defaultWhiteboardPathForFolder(folderPath, fixedName, mode);
+    if (!app.vault.getAbstractFileByPath(folderPath) && !app.vault.getAbstractFileByPath(boardPath)) {
+      return { folderName, folderPath, boardPath };
+    }
+    index += 1;
+  }
+}
 function ensureWhiteboardExtension(name) {
   if (name.endsWith(".whiteboard.md")) {
     return name;
@@ -2590,46 +2603,6 @@ function modelLinkFingerprint(model) {
 
 // src/features/whiteboard/modals.ts
 var import_obsidian6 = require("obsidian");
-var TextInputModal = class extends import_obsidian6.Modal {
-  constructor(app, title, placeholder, initialValue, onSubmit) {
-    super(app);
-    this.title = title;
-    this.placeholder = placeholder;
-    this.value = initialValue;
-    this.onSubmit = onSubmit;
-  }
-  onOpen() {
-    const { contentEl } = this;
-    contentEl.empty();
-    contentEl.createEl("h2", { text: this.title });
-    new import_obsidian6.Setting(contentEl).setName(this.title).addText((text) => {
-      text.setPlaceholder(this.placeholder).setValue(this.value).onChange((value) => {
-        this.value = value;
-      });
-      text.inputEl.addEventListener("keydown", (event) => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          void this.submit();
-        }
-      });
-      text.inputEl.focus();
-      text.inputEl.select();
-    });
-    new import_obsidian6.Setting(contentEl).addButton((button) => {
-      button.setButtonText("Create").setCta().onClick(() => {
-        void this.submit();
-      });
-    });
-  }
-  onClose() {
-    this.contentEl.empty();
-  }
-  async submit() {
-    const value = sanitizeFileName(this.value);
-    this.close();
-    await this.onSubmit(value);
-  }
-};
 var NoteSuggestModal = class extends import_obsidian6.FuzzySuggestModal {
   constructor(app, excludePaths, onSubmit) {
     super(app);
@@ -2859,6 +2832,7 @@ var WhiteboardView = class extends import_obsidian8.FileView {
     this.pendingFocusCardId = null;
     this.pendingFocusPoint = null;
     this.renamingCardId = null;
+    this.activeRenameCommit = null;
     this.pendingRenameCardId = null;
     this.pendingEdgeFromId = null;
     this.pendingEdgeFromSide = null;
@@ -3250,23 +3224,24 @@ var WhiteboardView = class extends import_obsidian8.FileView {
     const existingPaths = new Set(this.model.cards.map((card) => card.path).filter((path) => !!path));
     new NoteSuggestModal(this.app, existingPaths, async (file) => this.addExistingFileCard(file, point)).open();
   }
-  openSubWhiteboardModal(point) {
-    new TextInputModal(this.app, "New sub-whiteboard", "Methods", "New whiteboard", async (name) => {
-      await this.createSubWhiteboard(name, point);
-    }).open();
+  createSubWhiteboardAt(point) {
+    void this.createSubWhiteboard("A new whiteboard", point);
   }
   async createSubWhiteboard(name, point) {
     if (!this.file || !this.model) {
       return;
     }
-    const folderName = sanitizeFileName(name);
-    const subfolderPath = joinVaultPath(this.model.folderPath, folderName);
-    await ensureFolder(this.app, subfolderPath);
-    const boardPath = defaultWhiteboardPathForFolder(
-      subfolderPath,
+    const candidate = uniqueChildWhiteboardFolder(
+      this.app,
+      this.model.folderPath,
+      name,
       this.plugin.settings.fixedWhiteboardFilename,
       "folder-name"
     );
+    const folderName = candidate.folderName;
+    const subfolderPath = candidate.folderPath;
+    await ensureFolder(this.app, subfolderPath);
+    const boardPath = candidate.boardPath;
     let boardFile = getFile(this.app, boardPath);
     if (!boardFile) {
       boardFile = await this.app.vault.create(boardPath, createEmptyWhiteboardContent(boardPath, this.plugin.settings));
@@ -4400,8 +4375,10 @@ var WhiteboardView = class extends import_obsidian8.FileView {
             return;
           }
           committed = true;
+          this.clearActiveRenameCommit(commit);
           await this.renameBackingFile(card, renameInput.value);
         };
+        this.setActiveRenameCommit(commit);
         scope.registerDomEvent(renameInput, "click", (event) => event.stopPropagation());
         scope.registerDomEvent(renameInput, "pointerdown", (event) => event.stopPropagation());
         scope.registerDomEvent(renameInput, "blur", () => {
@@ -4414,6 +4391,7 @@ var WhiteboardView = class extends import_obsidian8.FileView {
           } else if (event.key === "Escape") {
             event.preventDefault();
             committed = true;
+            this.clearActiveRenameCommit(commit);
             this.renamingCardId = null;
             this.pendingRenameCardId = null;
             this.refreshCardChrome(card);
@@ -4570,8 +4548,10 @@ var WhiteboardView = class extends import_obsidian8.FileView {
           return;
         }
         committed = true;
+        this.clearActiveRenameCommit(commit);
         await this.renameWhiteboardCard(card, input.value);
       };
+      this.setActiveRenameCommit(commit);
       scope.registerDomEvent(input, "click", (event) => event.stopPropagation());
       scope.registerDomEvent(input, "pointerdown", (event) => event.stopPropagation());
       scope.registerDomEvent(input, "dblclick", (event) => event.stopPropagation());
@@ -4585,6 +4565,7 @@ var WhiteboardView = class extends import_obsidian8.FileView {
         } else if (event.key === "Escape") {
           event.preventDefault();
           committed = true;
+          this.clearActiveRenameCommit(commit);
           this.renamingCardId = null;
           this.pendingRenameCardId = null;
           this.refreshWhiteboardCardPreview(card);
@@ -4820,7 +4801,9 @@ var WhiteboardView = class extends import_obsidian8.FileView {
     }
     scope.registerDomEvent(this.viewportEl, "wheel", (event) => this.handleWheel(event), { capture: true, passive: false });
     scope.registerDomEvent(this.viewportEl, "pointerdown", (event) => this.handleViewportPointerDown(event));
-    scope.registerDomEvent(this.viewportEl, "contextmenu", (event) => this.showContextMenu(event));
+    scope.registerDomEvent(this.viewportEl, "contextmenu", (event) => {
+      void this.showContextMenu(event);
+    });
     scope.registerDomEvent(this.viewportEl, "dragenter", (event) => this.handleDragEnter(event));
     scope.registerDomEvent(this.viewportEl, "dragover", (event) => this.handleDragOver(event));
     scope.registerDomEvent(this.viewportEl, "dragleave", (event) => this.handleDragLeave(event));
@@ -4851,6 +4834,9 @@ var WhiteboardView = class extends import_obsidian8.FileView {
   }
   handleDocumentPointerDown(event) {
     const target = event.target instanceof HTMLElement ? event.target : null;
+    if (this.activeRenameCommit && !(target == null ? void 0 : target.closest(".whiteboard-card-file-rename, .whiteboard-subboard-title-rename"))) {
+      void this.commitActiveRename();
+    }
     if (!(target == null ? void 0 : target.closest(".whiteboard-arrowhead-picker"))) {
       this.closeArrowheadPickers();
     }
@@ -5174,6 +5160,9 @@ var WhiteboardView = class extends import_obsidian8.FileView {
     const target = event.target instanceof HTMLElement ? event.target : null;
     const embeddedHost = target == null ? void 0 : target.closest(".whiteboard-card-embed");
     const activeEmbeddedEditor = embeddedHost && this.activeEditorCardId === card.id;
+    if (this.activeRenameCommit && !(target == null ? void 0 : target.closest(".whiteboard-card-file-rename, .whiteboard-subboard-title-rename"))) {
+      void this.commitActiveRename();
+    }
     if (event.button === 0 && this.pendingEdgeFromId && target && !target.closest("button") && !target.closest(".whiteboard-card-file-name") && !target.closest(".whiteboard-card-connector") && !target.closest(".whiteboard-resize-handle") && this.canConnectCard(card)) {
       event.preventDefault();
       event.stopPropagation();
@@ -5528,7 +5517,7 @@ var WhiteboardView = class extends import_obsidian8.FileView {
       this.spaceDown = false;
     }
   }
-  showContextMenu(event) {
+  async showContextMenu(event) {
     if (!this.model) {
       return;
     }
@@ -5552,12 +5541,9 @@ var WhiteboardView = class extends import_obsidian8.FileView {
       this.showCardMenu(event, this.selectedCards());
       return;
     }
-    if (this.selectedCardIds.size > 0) {
-      event.preventDefault();
-      return;
-    }
     event.preventDefault();
     const point = this.screenToWorld(event.clientX, event.clientY);
+    await this.deselectAll();
     this.showManagedMenu(this.buildCanvasMenu(point), event);
   }
   handleCardContextMenu(event, card) {
@@ -5627,7 +5613,7 @@ var WhiteboardView = class extends import_obsidian8.FileView {
     });
     menu.addItem((item) => {
       item.setTitle("New sub-whiteboard").setIcon("map").onClick(() => {
-        this.openSubWhiteboardModal(point);
+        this.createSubWhiteboardAt(point);
       });
     });
     menu.addSeparator();
@@ -7437,6 +7423,20 @@ var WhiteboardView = class extends import_obsidian8.FileView {
     this.applySelectionClasses();
     this.refreshCardChrome(card);
   }
+  setActiveRenameCommit(commit) {
+    this.activeRenameCommit = commit;
+  }
+  clearActiveRenameCommit(commit) {
+    if (this.activeRenameCommit === commit) {
+      this.activeRenameCommit = null;
+    }
+  }
+  async commitActiveRename() {
+    const commit = this.activeRenameCommit;
+    if (commit) {
+      await commit();
+    }
+  }
   async startInlineWhiteboardRename(card) {
     if (!card.path || card.type !== "whiteboard") {
       return;
@@ -7602,6 +7602,7 @@ var WhiteboardView = class extends import_obsidian8.FileView {
     }
   }
   async deselectAll() {
+    await this.commitActiveRename();
     const activeCardId = this.activeEditorCardId;
     const shouldRender = this.needsRenderForInteractionStateReset(activeCardId);
     const hadSelectedEdge = Boolean(this.selectedEdgeIds.size > 0 || this.editingEdgeLabelId);
@@ -8711,6 +8712,7 @@ var WhiteboardView = class extends import_obsidian8.FileView {
     this.cardChromeScopes.clear();
     this.cardConnectorScopes.clear();
     this.whiteboardPreviewScopes.clear();
+    this.activeRenameCommit = null;
     this.edgePreviewEl = null;
   }
 };
@@ -9058,6 +9060,16 @@ var WhiteboardPlugin = class extends import_obsidian9.Plugin {
     await this.openWhiteboardFile(file);
     return file;
   }
+  async createNewSubWhiteboardForFolder(folderPath) {
+    const candidate = uniqueChildWhiteboardFolder(
+      this.app,
+      folderPath,
+      "A new whiteboard",
+      this.settings.fixedWhiteboardFilename,
+      this.settings.defaultWhiteboardFilenameMode
+    );
+    return this.createOrOpenWhiteboardForFolder(candidate.folderPath);
+  }
   getActiveWhiteboardView() {
     var _a;
     return (_a = this.app.workspace.getActiveViewOfType(WhiteboardView)) != null ? _a : null;
@@ -9114,7 +9126,7 @@ var WhiteboardPlugin = class extends import_obsidian9.Plugin {
           return false;
         }
         if (!checking) {
-          view.openSubWhiteboardModal();
+          view.createSubWhiteboardAt();
         }
         return true;
       }
@@ -9260,7 +9272,7 @@ var WhiteboardPlugin = class extends import_obsidian9.Plugin {
           });
           menu.addItem((item) => {
             item.setTitle("Create sub-whiteboard").setIcon("map").onClick(() => {
-              void this.createOrOpenWhiteboardForFolder(joinVaultPath(file.path, "New whiteboard"));
+              void this.createNewSubWhiteboardForFolder(file.path);
             });
           });
           return;

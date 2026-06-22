@@ -51,7 +51,6 @@ import { EmbeddedNoteLeafManager, type EmbeddedNoteFocusPoint } from "./embedded
 import { createEmptyWhiteboardContent, parseWhiteboard, serializeWhiteboard, syncModelLinksFromWhiteboardMarkdown } from "./parser";
 import {
   basename,
-  defaultWhiteboardPathForFolder,
   ensureFolder,
   fileName,
   getFile,
@@ -65,10 +64,11 @@ import {
   resolveWikiTarget,
   resolveWikiTargetWithApp,
   sanitizeFileName,
+  uniqueChildWhiteboardFolder,
   uniqueMarkdownPath,
   whiteboardTitleFromPath
 } from "./path";
-import { NoteSuggestModal, TextInputModal } from "./modals";
+import { NoteSuggestModal } from "./modals";
 import {
   loadWhiteboardPreview,
   WHITEBOARD_PREVIEW_ITEM_LIMIT,
@@ -341,6 +341,7 @@ export class WhiteboardView extends FileView {
   private pendingFocusCardId: string | null = null;
   private pendingFocusPoint: EmbeddedNoteFocusPoint | null = null;
   private renamingCardId: string | null = null;
+  private activeRenameCommit: (() => Promise<void>) | null = null;
   private pendingRenameCardId: string | null = null;
   private pendingEdgeFromId: string | null = null;
   private pendingEdgeFromSide: ConnectionSide | null = null;
@@ -779,10 +780,8 @@ export class WhiteboardView extends FileView {
     new NoteSuggestModal(this.app, existingPaths, async (file) => this.addExistingFileCard(file, point)).open();
   }
 
-  openSubWhiteboardModal(point?: Point): void {
-    new TextInputModal(this.app, "New sub-whiteboard", "Methods", "New whiteboard", async (name) => {
-      await this.createSubWhiteboard(name, point);
-    }).open();
+  createSubWhiteboardAt(point?: Point): void {
+    void this.createSubWhiteboard("A new whiteboard", point);
   }
 
   async createSubWhiteboard(name: string, point?: Point): Promise<void> {
@@ -790,15 +789,18 @@ export class WhiteboardView extends FileView {
       return;
     }
 
-    const folderName = sanitizeFileName(name);
-    const subfolderPath = joinVaultPath(this.model.folderPath, folderName);
-    await ensureFolder(this.app, subfolderPath);
-
-    const boardPath = defaultWhiteboardPathForFolder(
-      subfolderPath,
+    const candidate = uniqueChildWhiteboardFolder(
+      this.app,
+      this.model.folderPath,
+      name,
       this.plugin.settings.fixedWhiteboardFilename,
       "folder-name"
     );
+    const folderName = candidate.folderName;
+    const subfolderPath = candidate.folderPath;
+    await ensureFolder(this.app, subfolderPath);
+
+    const boardPath = candidate.boardPath;
     let boardFile = getFile(this.app, boardPath);
     if (!boardFile) {
       boardFile = await this.app.vault.create(boardPath, createEmptyWhiteboardContent(boardPath, this.plugin.settings));
@@ -2069,8 +2071,10 @@ export class WhiteboardView extends FileView {
             return;
           }
           committed = true;
+          this.clearActiveRenameCommit(commit);
           await this.renameBackingFile(card, renameInput.value);
         };
+        this.setActiveRenameCommit(commit);
         scope.registerDomEvent(renameInput, "click", (event) => event.stopPropagation());
         scope.registerDomEvent(renameInput, "pointerdown", (event) => event.stopPropagation());
         scope.registerDomEvent(renameInput, "blur", () => {
@@ -2083,6 +2087,7 @@ export class WhiteboardView extends FileView {
           } else if (event.key === "Escape") {
             event.preventDefault();
             committed = true;
+            this.clearActiveRenameCommit(commit);
             this.renamingCardId = null;
             this.pendingRenameCardId = null;
             this.refreshCardChrome(card);
@@ -2255,8 +2260,10 @@ export class WhiteboardView extends FileView {
           return;
         }
         committed = true;
+        this.clearActiveRenameCommit(commit);
         await this.renameWhiteboardCard(card, input.value);
       };
+      this.setActiveRenameCommit(commit);
       scope.registerDomEvent(input, "click", (event) => event.stopPropagation());
       scope.registerDomEvent(input, "pointerdown", (event) => event.stopPropagation());
       scope.registerDomEvent(input, "dblclick", (event) => event.stopPropagation());
@@ -2270,6 +2277,7 @@ export class WhiteboardView extends FileView {
         } else if (event.key === "Escape") {
           event.preventDefault();
           committed = true;
+          this.clearActiveRenameCommit(commit);
           this.renamingCardId = null;
           this.pendingRenameCardId = null;
           this.refreshWhiteboardCardPreview(card);
@@ -2537,7 +2545,9 @@ export class WhiteboardView extends FileView {
 
     scope.registerDomEvent(this.viewportEl, "wheel", (event) => this.handleWheel(event), { capture: true, passive: false });
     scope.registerDomEvent(this.viewportEl, "pointerdown", (event) => this.handleViewportPointerDown(event));
-    scope.registerDomEvent(this.viewportEl, "contextmenu", (event) => this.showContextMenu(event));
+    scope.registerDomEvent(this.viewportEl, "contextmenu", (event) => {
+      void this.showContextMenu(event);
+    });
     scope.registerDomEvent(this.viewportEl, "dragenter", (event) => this.handleDragEnter(event));
     scope.registerDomEvent(this.viewportEl, "dragover", (event) => this.handleDragOver(event));
     scope.registerDomEvent(this.viewportEl, "dragleave", (event) => this.handleDragLeave(event));
@@ -2571,6 +2581,9 @@ export class WhiteboardView extends FileView {
 
   private handleDocumentPointerDown(event: PointerEvent): void {
     const target = event.target instanceof HTMLElement ? event.target : null;
+    if (this.activeRenameCommit && !target?.closest(".whiteboard-card-file-rename, .whiteboard-subboard-title-rename")) {
+      void this.commitActiveRename();
+    }
     if (!target?.closest(".whiteboard-arrowhead-picker")) {
       this.closeArrowheadPickers();
     }
@@ -2948,6 +2961,9 @@ export class WhiteboardView extends FileView {
     const target = event.target instanceof HTMLElement ? event.target : null;
     const embeddedHost = target?.closest(".whiteboard-card-embed");
     const activeEmbeddedEditor = embeddedHost && this.activeEditorCardId === card.id;
+    if (this.activeRenameCommit && !target?.closest(".whiteboard-card-file-rename, .whiteboard-subboard-title-rename")) {
+      void this.commitActiveRename();
+    }
     if (
       event.button === 0 &&
       this.pendingEdgeFromId &&
@@ -3359,7 +3375,7 @@ export class WhiteboardView extends FileView {
     }
   }
 
-  private showContextMenu(event: MouseEvent): void {
+  private async showContextMenu(event: MouseEvent): Promise<void> {
     if (!this.model) {
       return;
     }
@@ -3388,13 +3404,9 @@ export class WhiteboardView extends FileView {
       return;
     }
 
-    if (this.selectedCardIds.size > 0) {
-      event.preventDefault();
-      return;
-    }
-
     event.preventDefault();
     const point = this.screenToWorld(event.clientX, event.clientY);
+    await this.deselectAll();
     this.showManagedMenu(this.buildCanvasMenu(point), event);
   }
 
@@ -3469,7 +3481,7 @@ export class WhiteboardView extends FileView {
     });
     menu.addItem((item) => {
       item.setTitle("New sub-whiteboard").setIcon("map").onClick(() => {
-        this.openSubWhiteboardModal(point);
+        this.createSubWhiteboardAt(point);
       });
     });
     menu.addSeparator();
@@ -5523,6 +5535,23 @@ export class WhiteboardView extends FileView {
     this.refreshCardChrome(card);
   }
 
+  private setActiveRenameCommit(commit: () => Promise<void>): void {
+    this.activeRenameCommit = commit;
+  }
+
+  private clearActiveRenameCommit(commit: () => Promise<void>): void {
+    if (this.activeRenameCommit === commit) {
+      this.activeRenameCommit = null;
+    }
+  }
+
+  private async commitActiveRename(): Promise<void> {
+    const commit = this.activeRenameCommit;
+    if (commit) {
+      await commit();
+    }
+  }
+
   private async startInlineWhiteboardRename(card: WhiteboardCard): Promise<void> {
     if (!card.path || card.type !== "whiteboard") {
       return;
@@ -5701,6 +5730,7 @@ export class WhiteboardView extends FileView {
   }
 
   private async deselectAll(): Promise<void> {
+    await this.commitActiveRename();
     const activeCardId = this.activeEditorCardId;
     const shouldRender = this.needsRenderForInteractionStateReset(activeCardId);
     const hadSelectedEdge = Boolean(this.selectedEdgeIds.size > 0 || this.editingEdgeLabelId);
@@ -6925,6 +6955,7 @@ export class WhiteboardView extends FileView {
     this.cardChromeScopes.clear();
     this.cardConnectorScopes.clear();
     this.whiteboardPreviewScopes.clear();
+    this.activeRenameCommit = null;
     this.edgePreviewEl = null;
   }
 }

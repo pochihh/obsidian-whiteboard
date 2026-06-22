@@ -12,8 +12,8 @@ import {
   isMarkdownFile,
   isWhiteboardFile,
   isWhiteboardPath,
-  joinVaultPath,
-  parentPath
+  parentPath,
+  uniqueChildWhiteboardFolder
 } from "./features/whiteboard/path";
 import { createEmptyWhiteboardContent } from "./features/whiteboard/parser";
 
@@ -201,6 +201,17 @@ export default class WhiteboardPlugin extends Plugin {
     return file;
   }
 
+  async createNewSubWhiteboardForFolder(folderPath: string): Promise<TFile> {
+    const candidate = uniqueChildWhiteboardFolder(
+      this.app,
+      folderPath,
+      "A new whiteboard",
+      this.settings.fixedWhiteboardFilename,
+      this.settings.defaultWhiteboardFilenameMode
+    );
+    return this.createOrOpenWhiteboardForFolder(candidate.folderPath);
+  }
+
   getActiveWhiteboardView(): WhiteboardView | null {
     return this.app.workspace.getActiveViewOfType(WhiteboardView) ?? null;
   }
@@ -261,7 +272,7 @@ export default class WhiteboardPlugin extends Plugin {
           return false;
         }
         if (!checking) {
-          view.openSubWhiteboardModal();
+          view.createSubWhiteboardAt();
         }
         return true;
       }
@@ -415,7 +426,7 @@ export default class WhiteboardPlugin extends Plugin {
           });
           menu.addItem((item) => {
             item.setTitle("Create sub-whiteboard").setIcon("map").onClick(() => {
-              void this.createOrOpenWhiteboardForFolder(joinVaultPath(file.path, "New whiteboard"));
+              void this.createNewSubWhiteboardForFolder(file.path);
             });
           });
           return;

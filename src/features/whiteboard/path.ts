@@ -154,6 +154,32 @@ export function defaultWhiteboardPathForFolder(folderPath: string, fixedName: st
   return joinVaultPath(folderPath, `${folderName}.whiteboard.md`);
 }
 
+export interface WhiteboardFolderCandidate {
+  folderName: string;
+  folderPath: string;
+  boardPath: string;
+}
+
+export function uniqueChildWhiteboardFolder(
+  app: App,
+  parentFolderPath: string,
+  baseName: string,
+  fixedName: string,
+  mode: "folder-name" | "fixed"
+): WhiteboardFolderCandidate {
+  const cleanBase = sanitizeFileName(baseName);
+  let index = 1;
+  while (true) {
+    const folderName = index === 1 ? cleanBase : `${cleanBase} ${index}`;
+    const folderPath = joinVaultPath(parentFolderPath, folderName);
+    const boardPath = defaultWhiteboardPathForFolder(folderPath, fixedName, mode);
+    if (!app.vault.getAbstractFileByPath(folderPath) && !app.vault.getAbstractFileByPath(boardPath)) {
+      return { folderName, folderPath, boardPath };
+    }
+    index += 1;
+  }
+}
+
 export function ensureWhiteboardExtension(name: string): string {
   if (name.endsWith(".whiteboard.md")) {
     return name;

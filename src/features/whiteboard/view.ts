@@ -425,7 +425,7 @@ export class WhiteboardView extends FileView {
   }
 
   getIcon(): string {
-    return "layout-dashboard";
+    return "map";
   }
 
   getState(): Record<string, unknown> {
@@ -3400,7 +3400,7 @@ export class WhiteboardView extends FileView {
       });
     });
     menu.addItem((item) => {
-      item.setTitle("New sub-whiteboard").setIcon("folder-plus").onClick(() => {
+      item.setTitle("New sub-whiteboard").setIcon("map").onClick(() => {
         this.openSubWhiteboardModal(point);
       });
     });
@@ -3420,17 +3420,20 @@ export class WhiteboardView extends FileView {
   private buildSingleCardMenu(card: WhiteboardCard): Menu {
     const menu = new Menu();
     menu.addItem((item) => {
-      item.setTitle(card.type === "whiteboard" ? "Open whiteboard" : "Open note").setIcon("external-link").onClick(() => {
-        if (card.type === "whiteboard") {
-          void this.openWhiteboardCard(card);
-        } else {
-          void this.openBackingFile(card);
-        }
-      });
+      item
+        .setTitle(card.type === "whiteboard" ? "Open whiteboard" : "Open note")
+        .setIcon(card.type === "whiteboard" ? "map" : "external-link")
+        .onClick(() => {
+          if (card.type === "whiteboard") {
+            void this.openWhiteboardCard(card);
+          } else {
+            void this.openBackingFile(card);
+          }
+        });
     });
     if (card.type === "whiteboard") {
       menu.addItem((item) => {
-        item.setTitle("Open whiteboard in new tab").setIcon("panel-right-open").onClick(() => {
+        item.setTitle("Open whiteboard in new tab").setIcon("map").onClick(() => {
           void this.openWhiteboardCard(card, true);
         });
       });

@@ -109,7 +109,7 @@ export default class WhiteboardPlugin extends Plugin {
               menu.addItem((item) => {
                 item
                   .setTitle("Open whiteboard view")
-                  .setIcon("layout-dashboard")
+                  .setIcon("map")
                   .setSection("open")
                   .onClick(() => {
                     void plugin.openWhiteboardFile(file, { sourceLeaf: this.leaf });
@@ -409,12 +409,12 @@ export default class WhiteboardPlugin extends Plugin {
       this.app.workspace.on("file-menu", (menu: Menu, file: TAbstractFile, source: string, leaf?: WorkspaceLeaf) => {
         if (file instanceof TFolder) {
           menu.addItem((item) => {
-            item.setTitle("Create/open whiteboard").setIcon("layout-dashboard").onClick(() => {
+            item.setTitle("Create/open whiteboard").setIcon("map").onClick(() => {
               void this.createOrOpenWhiteboardForFolder(file.path);
             });
           });
           menu.addItem((item) => {
-            item.setTitle("Create sub-whiteboard").setIcon("folder-plus").onClick(() => {
+            item.setTitle("Create sub-whiteboard").setIcon("map").onClick(() => {
               void this.createOrOpenWhiteboardForFolder(joinVaultPath(file.path, "New whiteboard"));
             });
           });
@@ -441,7 +441,7 @@ export default class WhiteboardPlugin extends Plugin {
             return;
           }
           menu.addItem((item) => {
-            item.setTitle("Open whiteboard view").setIcon("layout-dashboard").onClick(() => {
+            item.setTitle("Open whiteboard view").setIcon("map").onClick(() => {
               void this.openWhiteboardFile(file, { sourceLeaf: leaf });
             });
           });

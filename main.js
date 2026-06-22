@@ -2922,7 +2922,7 @@ var WhiteboardView = class extends import_obsidian8.FileView {
     return this.file ? whiteboardTitleFromPath(this.file.path) : "Whiteboard";
   }
   getIcon() {
-    return "layout-dashboard";
+    return "map";
   }
   getState() {
     const state = super.getState();
@@ -5550,7 +5550,7 @@ var WhiteboardView = class extends import_obsidian8.FileView {
       });
     });
     menu.addItem((item) => {
-      item.setTitle("New sub-whiteboard").setIcon("folder-plus").onClick(() => {
+      item.setTitle("New sub-whiteboard").setIcon("map").onClick(() => {
         this.openSubWhiteboardModal(point);
       });
     });
@@ -5568,7 +5568,7 @@ var WhiteboardView = class extends import_obsidian8.FileView {
   buildSingleCardMenu(card) {
     const menu = new import_obsidian8.Menu();
     menu.addItem((item) => {
-      item.setTitle(card.type === "whiteboard" ? "Open whiteboard" : "Open note").setIcon("external-link").onClick(() => {
+      item.setTitle(card.type === "whiteboard" ? "Open whiteboard" : "Open note").setIcon(card.type === "whiteboard" ? "map" : "external-link").onClick(() => {
         if (card.type === "whiteboard") {
           void this.openWhiteboardCard(card);
         } else {
@@ -5578,7 +5578,7 @@ var WhiteboardView = class extends import_obsidian8.FileView {
     });
     if (card.type === "whiteboard") {
       menu.addItem((item) => {
-        item.setTitle("Open whiteboard in new tab").setIcon("panel-right-open").onClick(() => {
+        item.setTitle("Open whiteboard in new tab").setIcon("map").onClick(() => {
           void this.openWhiteboardCard(card, true);
         });
       });
@@ -8783,7 +8783,7 @@ var WhiteboardPlugin = class extends import_obsidian9.Plugin {
             const file = this.file;
             if (file instanceof import_obsidian9.TFile && isWhiteboardPath(file.path)) {
               menu.addItem((item) => {
-                item.setTitle("Open whiteboard view").setIcon("layout-dashboard").setSection("open").onClick(() => {
+                item.setTitle("Open whiteboard view").setIcon("map").setSection("open").onClick(() => {
                   void plugin.openWhiteboardFile(file, { sourceLeaf: this.leaf });
                 });
               });
@@ -9061,12 +9061,12 @@ var WhiteboardPlugin = class extends import_obsidian9.Plugin {
         var _a;
         if (file instanceof import_obsidian9.TFolder) {
           menu.addItem((item) => {
-            item.setTitle("Create/open whiteboard").setIcon("layout-dashboard").onClick(() => {
+            item.setTitle("Create/open whiteboard").setIcon("map").onClick(() => {
               void this.createOrOpenWhiteboardForFolder(file.path);
             });
           });
           menu.addItem((item) => {
-            item.setTitle("Create sub-whiteboard").setIcon("folder-plus").onClick(() => {
+            item.setTitle("Create sub-whiteboard").setIcon("map").onClick(() => {
               void this.createOrOpenWhiteboardForFolder(joinVaultPath(file.path, "New whiteboard"));
             });
           });
@@ -9089,7 +9089,7 @@ var WhiteboardPlugin = class extends import_obsidian9.Plugin {
             return;
           }
           menu.addItem((item) => {
-            item.setTitle("Open whiteboard view").setIcon("layout-dashboard").onClick(() => {
+            item.setTitle("Open whiteboard view").setIcon("map").onClick(() => {
               void this.openWhiteboardFile(file, { sourceLeaf: leaf });
             });
           });

@@ -60,6 +60,19 @@ export function firstHeading(body: string): string | null {
   return null;
 }
 
+export function replaceFirstHeading(content: string, title: string): string {
+  const split = splitFrontmatter(content);
+  const lines = split.body.split("\n");
+  const headingIndex = lines.findIndex((line) => /^#\s+.+?\s*$/.test(line));
+  if (headingIndex === -1) {
+    const body = split.body.trimStart();
+    return `${content.slice(0, split.bodyStart)}# ${title}${body ? `\n\n${body}` : "\n"}`;
+  }
+
+  lines[headingIndex] = `# ${title}`;
+  return `${content.slice(0, split.bodyStart)}${lines.join("\n")}`;
+}
+
 export function parseNoteDocument(path: string, content: string): NoteDocument {
   const split = splitFrontmatter(content);
 

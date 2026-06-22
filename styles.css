@@ -1622,14 +1622,21 @@ body.whiteboard-active-view .status-bar {
 
 .whiteboard-card-file-rename {
   width: 100%;
-  height: 20px;
-  min-height: 20px;
+  height: auto;
+  min-height: 0;
+  margin: 0;
   padding: 0;
   border: 0 !important;
   border-radius: 0;
+  appearance: none;
   background: transparent !important;
   color: var(--text-muted);
+  font-family: inherit;
   font-size: var(--font-ui-smaller);
+  font-style: inherit;
+  font-weight: inherit;
+  letter-spacing: inherit;
+  line-height: inherit;
   box-shadow: none !important;
   text-shadow: 0 1px 2px var(--background-primary), 0 -1px 2px var(--background-primary);
 }
@@ -1981,15 +1988,48 @@ body.whiteboard-active-view .status-bar {
 }
 
 .whiteboard-subboard-title {
+  --whiteboard-subboard-title-font-size: 26px;
+  --whiteboard-subboard-title-line-height: 1.18;
   min-width: 0;
   overflow: hidden;
   color: var(--whiteboard-card-text-color, var(--text-normal));
-  font-size: 26px;
+  font-size: var(--whiteboard-subboard-title-font-size);
   font-weight: 800;
-  line-height: 1.18;
+  line-height: var(--whiteboard-subboard-title-line-height);
   overflow-wrap: anywhere;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: text;
+}
+
+.whiteboard-subboard-header input.whiteboard-subboard-title.whiteboard-subboard-title-rename {
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0 !important;
+  border-radius: 0;
+  appearance: none;
+  background: transparent !important;
+  color: var(--whiteboard-card-text-color, var(--text-normal));
+  font-family: inherit;
+  font-size: var(--whiteboard-subboard-title-font-size);
+  font-style: inherit;
+  font-weight: 800;
+  letter-spacing: inherit;
+  line-height: var(--whiteboard-subboard-title-line-height);
+  box-shadow: none !important;
+}
+
+.whiteboard-subboard-header input.whiteboard-subboard-title.whiteboard-subboard-title-rename:focus {
+  background: transparent !important;
+  color: var(--whiteboard-card-text-color, var(--text-normal));
+  font-size: var(--whiteboard-subboard-title-font-size);
+  font-weight: 800;
+  line-height: var(--whiteboard-subboard-title-line-height);
+  box-shadow: none !important;
+  outline: none;
 }
 
 .whiteboard-subboard-stats {

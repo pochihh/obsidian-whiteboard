@@ -46,14 +46,16 @@ import {
   edgeLabelFontSize,
   edgeLabelLayout
 } from "./edge-label";
-import { parseNoteDocument, serializeNoteDocument } from "./markdown";
+import { parseNoteDocument, replaceFirstHeading, serializeNoteDocument } from "./markdown";
 import { EmbeddedNoteLeafManager, type EmbeddedNoteFocusPoint } from "./embedded-note-leaf";
 import { createEmptyWhiteboardContent, parseWhiteboard, serializeWhiteboard, syncModelLinksFromWhiteboardMarkdown } from "./parser";
 import {
   basename,
   defaultWhiteboardPathForFolder,
   ensureFolder,
+  fileName,
   getFile,
+  getFolder,
   isMarkdownFile,
   isWhiteboardPath,
   joinVaultPath,
@@ -332,6 +334,7 @@ export class WhiteboardView extends FileView {
   private cardElements = new Map<string, HTMLElement>();
   private cardChromeScopes = new Map<string, Component>();
   private cardConnectorScopes = new Map<string, Component>();
+  private whiteboardPreviewScopes = new Map<string, Component>();
   private selectedCardIds = new Set<string>();
   private selectedEdgeIds = new Set<string>();
   private activeEditorCardId: string | null = null;
@@ -1984,8 +1987,10 @@ export class WhiteboardView extends FileView {
     this.applyCardBox(card, cardEl);
 
     const chromeScope = this.createCardChromeScope(scope, card.id);
-    const fileRow = cardEl.createDiv({ cls: "whiteboard-card-file-row" });
-    this.renderCardChrome(chromeScope, fileRow, card);
+    if (card.type === "note") {
+      const fileRow = cardEl.createDiv({ cls: "whiteboard-card-file-row" });
+      this.renderCardChrome(chromeScope, fileRow, card);
+    }
     this.renderCardMenuButton(chromeScope, cardEl, card);
 
     if (card.type === "whiteboard") {
@@ -2033,8 +2038,10 @@ export class WhiteboardView extends FileView {
     cardEl.querySelector(".whiteboard-card-menu-button")?.remove();
 
     const chromeScope = this.createCardChromeScope(this.renderScope, card.id);
-    const fileRow = cardEl.createDiv({ cls: "whiteboard-card-file-row" });
-    this.renderCardChrome(chromeScope, fileRow, card);
+    if (card.type === "note") {
+      const fileRow = cardEl.createDiv({ cls: "whiteboard-card-file-row" });
+      this.renderCardChrome(chromeScope, fileRow, card);
+    }
     this.renderCardMenuButton(chromeScope, cardEl, card);
     this.applySelectionClasses();
     this.focusPendingRenameInput();
@@ -2155,16 +2162,27 @@ export class WhiteboardView extends FileView {
     return Boolean(card.path) && !card.missing;
   }
 
-  private renderWhiteboardCard(_scope: Component, cardEl: HTMLElement, card: WhiteboardCard): void {
+  private renderWhiteboardCard(scope: Component, cardEl: HTMLElement, card: WhiteboardCard): void {
     const content = cardEl.createDiv({ cls: "whiteboard-card-content whiteboard-subboard-card" });
-    this.renderWhiteboardCardPreview(content, card);
+    const previewScope = this.createWhiteboardPreviewScope(scope, card.id);
+    this.renderWhiteboardCardPreview(previewScope, content, card);
   }
 
-  private renderWhiteboardCardPreview(content: HTMLElement, card: WhiteboardCard): void {
+  private createWhiteboardPreviewScope(parent: Component, cardId: string): Component {
+    const oldScope = this.whiteboardPreviewScopes.get(cardId);
+    if (oldScope) {
+      parent.removeChild(oldScope);
+    }
+    const previewScope = parent.addChild(new Component());
+    this.whiteboardPreviewScopes.set(cardId, previewScope);
+    return previewScope;
+  }
+
+  private renderWhiteboardCardPreview(scope: Component, content: HTMLElement, card: WhiteboardCard): void {
     content.empty();
     const preview = this.cachedWhiteboardPreview(card);
     if (!preview) {
-      this.renderWhiteboardPreviewShell(content, {
+      this.renderWhiteboardPreviewShell(scope, content, card, {
         path: card.path ?? "",
         title: this.whiteboardCardFallbackTitle(card),
         noteCount: 0,
@@ -2176,16 +2194,16 @@ export class WhiteboardView extends FileView {
       return;
     }
 
-    this.renderWhiteboardPreviewShell(content, preview);
+    this.renderWhiteboardPreviewShell(scope, content, card, preview);
   }
 
-  private renderWhiteboardPreviewShell(content: HTMLElement, preview: WhiteboardPreview): void {
+  private renderWhiteboardPreviewShell(scope: Component, content: HTMLElement, card: WhiteboardCard, preview: WhiteboardPreview): void {
     content.setAttr("data-preview-state", preview.state);
 
     const header = content.createDiv({ cls: "whiteboard-subboard-header" });
     const icon = header.createSpan({ cls: "whiteboard-subboard-icon" });
     setIcon(icon, "map");
-    header.createDiv({ cls: "whiteboard-subboard-title", text: preview.title });
+    this.renderWhiteboardTitle(scope, header, card, preview.title);
 
     const stats = content.createDiv({ cls: "whiteboard-subboard-stats" });
     if (preview.state === "missing") {
@@ -2219,6 +2237,55 @@ export class WhiteboardView extends FileView {
         chip.setAttr("data-color", "custom");
       }
     }
+  }
+
+  private renderWhiteboardTitle(scope: Component, header: HTMLElement, card: WhiteboardCard, title: string): void {
+    if (this.renamingCardId === card.id) {
+      const input = header.createEl("input", {
+        cls: "whiteboard-subboard-title whiteboard-subboard-title-rename",
+        attr: {
+          type: "text",
+          value: title,
+          "aria-label": "Rename whiteboard"
+        }
+      });
+      let committed = false;
+      const commit = async () => {
+        if (committed) {
+          return;
+        }
+        committed = true;
+        await this.renameWhiteboardCard(card, input.value);
+      };
+      scope.registerDomEvent(input, "click", (event) => event.stopPropagation());
+      scope.registerDomEvent(input, "pointerdown", (event) => event.stopPropagation());
+      scope.registerDomEvent(input, "dblclick", (event) => event.stopPropagation());
+      scope.registerDomEvent(input, "blur", () => {
+        void commit();
+      });
+      scope.registerDomEvent(input, "keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          input.blur();
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          committed = true;
+          this.renamingCardId = null;
+          this.pendingRenameCardId = null;
+          this.refreshWhiteboardCardPreview(card);
+          this.applySelectionClasses();
+        }
+      });
+      return;
+    }
+
+    const titleEl = header.createDiv({ cls: "whiteboard-subboard-title", text: title });
+    titleEl.setAttr("aria-label", "Rename whiteboard");
+    scope.registerDomEvent(titleEl, "click", (event) => {
+      event.stopPropagation();
+      void this.startInlineWhiteboardRename(card);
+    });
+    scope.registerDomEvent(titleEl, "dblclick", (event) => event.stopPropagation());
   }
 
   private cachedWhiteboardPreview(card: WhiteboardCard): WhiteboardPreview | null {
@@ -2278,10 +2345,11 @@ export class WhiteboardView extends FileView {
   private refreshWhiteboardCardPreview(card: WhiteboardCard): void {
     const cardEl = this.cardElements.get(card.id);
     const content = cardEl?.querySelector(".whiteboard-subboard-card");
-    if (!(content instanceof HTMLElement)) {
+    if (!(content instanceof HTMLElement) || !this.renderScope) {
       return;
     }
-    this.renderWhiteboardCardPreview(content, card);
+    const previewScope = this.createWhiteboardPreviewScope(this.renderScope, card.id);
+    this.renderWhiteboardCardPreview(previewScope, content, card);
   }
 
   private whiteboardCardFallbackTitle(card: WhiteboardCard): string {
@@ -5455,6 +5523,133 @@ export class WhiteboardView extends FileView {
     this.refreshCardChrome(card);
   }
 
+  private async startInlineWhiteboardRename(card: WhiteboardCard): Promise<void> {
+    if (!card.path || card.type !== "whiteboard") {
+      return;
+    }
+    await this.flushAllSaves();
+    this.selectedCardId = card.id;
+    this.renamingCardId = card.id;
+    this.pendingRenameCardId = card.id;
+    this.applySelectionClasses();
+    this.refreshWhiteboardCardPreview(card);
+  }
+
+  private async renameWhiteboardCard(card: WhiteboardCard, name: string): Promise<void> {
+    if (!card.path || card.type !== "whiteboard") {
+      return;
+    }
+    const file = getFile(this.app, card.path);
+    if (!file) {
+      this.renamingCardId = null;
+      this.pendingRenameCardId = null;
+      this.refreshWhiteboardCardPreview(card);
+      return;
+    }
+
+    const title = sanitizeFileName(name);
+    const oldPath = file.path;
+    const content = await this.app.vault.read(file);
+    const oldTitle = parseWhiteboard(content, oldPath, this.plugin.settings).title;
+    if (title === oldTitle) {
+      this.renamingCardId = null;
+      this.pendingRenameCardId = null;
+      this.refreshWhiteboardCardPreview(card);
+      this.applySelectionClasses();
+      return;
+    }
+
+    await this.flushAllSaves();
+    if (!this.canRenameWhiteboardBackingPath(oldPath, title)) {
+      this.renamingCardId = null;
+      this.pendingRenameCardId = null;
+      this.refreshWhiteboardCardPreview(card);
+      this.applySelectionClasses();
+      return;
+    }
+    await this.app.vault.modify(file, replaceFirstHeading(content, title));
+    const newPath = await this.renameWhiteboardBackingPath(oldPath, title);
+    card.path = newPath;
+    card.title = title;
+    this.invalidateWhiteboardPreviewPath(oldPath);
+    this.invalidateWhiteboardPreviewPath(newPath);
+    this.renamingCardId = null;
+    this.pendingRenameCardId = null;
+    await this.saveBoardNow();
+    this.refreshWhiteboardCardPreview(card);
+    this.applySelectionClasses();
+  }
+
+  private canRenameWhiteboardBackingPath(oldPath: string, title: string): boolean {
+    const oldFolderPath = parentPath(oldPath);
+    const parentFolderName = oldFolderPath ? fileName(oldFolderPath) : "";
+    const defaultFolderBoard = Boolean(oldFolderPath) && basename(oldPath) === `${parentFolderName}.whiteboard`;
+    if (!defaultFolderBoard) {
+      const newPath = joinVaultPath(oldFolderPath, `${title}.whiteboard.md`);
+      if (newPath !== oldPath && this.app.vault.getAbstractFileByPath(newPath)) {
+        new Notice("A whiteboard with that name already exists.");
+        return false;
+      }
+      return true;
+    }
+
+    const newFolderPath = joinVaultPath(parentPath(oldFolderPath), title);
+    if (newFolderPath !== oldFolderPath && this.app.vault.getAbstractFileByPath(newFolderPath)) {
+      new Notice("A folder with that name already exists.");
+      return false;
+    }
+    return true;
+  }
+
+  private async renameWhiteboardBackingPath(oldPath: string, title: string): Promise<string> {
+    const file = getFile(this.app, oldPath);
+    if (!file) {
+      return oldPath;
+    }
+
+    const oldFolderPath = parentPath(oldPath);
+    const parentFolderName = oldFolderPath ? fileName(oldFolderPath) : "";
+    const defaultFolderBoard = Boolean(oldFolderPath) && basename(oldPath) === `${parentFolderName}.whiteboard`;
+    if (!defaultFolderBoard) {
+      const newPath = joinVaultPath(oldFolderPath, `${title}.whiteboard.md`);
+      if (newPath !== oldPath && this.app.vault.getAbstractFileByPath(newPath)) {
+        new Notice("A whiteboard with that name already exists.");
+        return oldPath;
+      }
+      if (newPath !== oldPath) {
+        await this.app.fileManager.renameFile(file, newPath);
+      }
+      return newPath;
+    }
+
+    const parentFolder = getFolder(this.app, oldFolderPath);
+    if (!parentFolder) {
+      return oldPath;
+    }
+    const parentParentPath = parentPath(oldFolderPath);
+    const newFolderPath = joinVaultPath(parentParentPath, title);
+    const newPath = joinVaultPath(newFolderPath, `${title}.whiteboard.md`);
+    if (newFolderPath !== oldFolderPath && this.app.vault.getAbstractFileByPath(newFolderPath)) {
+      new Notice("A folder with that name already exists.");
+      return oldPath;
+    }
+
+    if (newFolderPath !== oldFolderPath) {
+      await this.app.fileManager.renameFile(parentFolder, newFolderPath);
+    }
+
+    const movedPath = joinVaultPath(newFolderPath, fileName(oldPath));
+    const movedFile = getFile(this.app, movedPath);
+    if (movedFile && movedPath !== newPath) {
+      if (this.app.vault.getAbstractFileByPath(newPath)) {
+        new Notice("A whiteboard with that name already exists.");
+        return movedPath;
+      }
+      await this.app.fileManager.renameFile(movedFile, newPath);
+    }
+    return newPath;
+  }
+
   private async renameBackingFile(card: WhiteboardCard, name: string): Promise<void> {
     if (!card.path) {
       return;
@@ -6707,7 +6902,7 @@ export class WhiteboardView extends FileView {
     }
     const card = this.cardElements.get(this.pendingRenameCardId);
     this.pendingRenameCardId = null;
-    const input = card?.querySelector(".whiteboard-card-file-rename");
+    const input = card?.querySelector(".whiteboard-card-file-rename, .whiteboard-subboard-title-rename");
     if (input instanceof HTMLInputElement) {
       input.focus();
       input.select();
@@ -6729,6 +6924,7 @@ export class WhiteboardView extends FileView {
     this.cardElements.clear();
     this.cardChromeScopes.clear();
     this.cardConnectorScopes.clear();
+    this.whiteboardPreviewScopes.clear();
     this.edgePreviewEl = null;
   }
 }

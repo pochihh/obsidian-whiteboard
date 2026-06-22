@@ -149,4 +149,6 @@ export interface WhiteboardPluginSettings {
   defaultNoteLinkColor: string;
   defaultNoteLinkStrokeWidth: number;
   defaultNoteLinkStrokeStyle: StrokeStyle;
+  externalCardStrokeColor: string;
+  externalCardStrokeWidth: number;
 }

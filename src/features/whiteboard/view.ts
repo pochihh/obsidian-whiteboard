@@ -915,6 +915,28 @@ export class WhiteboardView extends FileView {
     return null;
   }
 
+  private isExternalCard(card: WhiteboardCard): boolean {
+    if (!this.model || !card.path) {
+      return false;
+    }
+
+    if (parentPath(card.path) === this.model.folderPath) {
+      return false;
+    }
+
+    if (card.type !== "whiteboard" || !isWhiteboardPath(card.path)) {
+      return true;
+    }
+
+    const whiteboardFolderPath = parentPath(card.path);
+    if (parentPath(whiteboardFolderPath) !== this.model.folderPath) {
+      return true;
+    }
+
+    const whiteboardFolder = getFolder(this.app, whiteboardFolderPath);
+    return !whiteboardFolder || this.defaultWhiteboardFileForFolder(whiteboardFolder)?.path !== card.path;
+  }
+
   async toggleAutoIncludeCurrentFolder(): Promise<void> {
     if (!this.model) {
       return;
@@ -5992,6 +6014,10 @@ export class WhiteboardView extends FileView {
     this.stageEl.style.setProperty("--whiteboard-pan-x", `${viewport.x}px`);
     this.stageEl.style.setProperty("--whiteboard-pan-y", `${viewport.y}px`);
     this.stageEl.style.setProperty("--whiteboard-zoom", String(viewport.zoom));
+    const inverseZoom = 1 / this.viewportZoom();
+    const externalStrokeWidth = Math.max(0.5, Math.min(8, this.plugin.settings.externalCardStrokeWidth || 1));
+    this.stageEl.style.setProperty("--whiteboard-external-card-offset-world", `${5 * inverseZoom}px`);
+    this.stageEl.style.setProperty("--whiteboard-external-card-stroke-width-world", `${externalStrokeWidth * inverseZoom}px`);
     const settings = this.model.settings;
     const smallGridSize = Math.max(1, settings.gridSize * viewport.zoom);
     const largeGridSize = Math.max(1, settings.gridSize * settings.gridMajorEvery * viewport.zoom);
@@ -6026,6 +6052,19 @@ export class WhiteboardView extends FileView {
     this.updateEdgeOverlayPositions();
     this.updateEdgeToolboxPosition();
     this.updateToolbarControls();
+  }
+
+  refreshExternalCardMarkers(): void {
+    this.applyViewport();
+    if (!this.model) {
+      return;
+    }
+    for (const card of this.model.cards) {
+      const element = this.cardElements.get(card.id);
+      if (element) {
+        this.applyExternalCardMarker(card, element);
+      }
+    }
   }
 
   private applyEdgeViewport(): void {
@@ -6069,6 +6108,7 @@ export class WhiteboardView extends FileView {
     element.style.setProperty("--whiteboard-card-width", `${size.width}px`);
     element.style.setProperty("--whiteboard-card-height", `${size.height}px`);
     element.style.setProperty("--whiteboard-card-z", String(card.z));
+    this.applyExternalCardMarker(card, element);
     element.setAttr("data-color", this.resolveCardColor(card));
     const strokeWidth = this.resolveCardStrokeWidth(card);
     const fillColor = this.resolveCardFillColor(card);
@@ -6087,6 +6127,19 @@ export class WhiteboardView extends FileView {
       element.style.removeProperty("--whiteboard-card-stroke-color");
       element.style.removeProperty("--whiteboard-card-stroke-style");
     }
+  }
+
+  private applyExternalCardMarker(card: WhiteboardCard, element: HTMLElement): void {
+    const isExternal = this.isExternalCard(card);
+    element.toggleClass("is-external-card", isExternal);
+    if (!isExternal) {
+      element.style.removeProperty("--whiteboard-external-card-stroke-color");
+      element.style.removeProperty("--whiteboard-external-card-stroke-width");
+      return;
+    }
+
+    const color = this.plugin.settings.externalCardStrokeColor.trim() || "var(--interactive-accent)";
+    element.style.setProperty("--whiteboard-external-card-stroke-color", color);
   }
 
   private resolveCardSize(card: WhiteboardCard): Size {

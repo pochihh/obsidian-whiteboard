@@ -917,7 +917,8 @@ body.whiteboard-active-view .status-bar {
 .whiteboard-settings-canvas-preview,
 .whiteboard-settings-card-preview,
 .whiteboard-settings-edge-preview,
-.whiteboard-settings-note-link-preview {
+.whiteboard-settings-note-link-preview,
+.whiteboard-settings-external-card-preview {
   position: relative;
   grid-column: 2;
   grid-row: 2;
@@ -948,6 +949,13 @@ body.whiteboard-active-view .status-bar {
 .whiteboard-settings-note-link-preview {
   width: min(100%, 620px);
   justify-self: center;
+}
+
+.whiteboard-settings-external-card-preview {
+  width: min(100%, 620px);
+  aspect-ratio: 4 / 1;
+  justify-self: start;
+  align-self: center;
 }
 
 .whiteboard-settings-preview-canvas-surface {
@@ -1002,6 +1010,37 @@ body.whiteboard-active-view .status-bar {
 
 .whiteboard-settings-note-link-preview.is-disabled {
   opacity: 0.55;
+}
+
+.whiteboard-settings-external-card-preview-card {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 46%;
+  min-width: 120px;
+  height: 44px;
+  border-radius: 8px;
+  background: var(--background-secondary);
+  box-shadow: 0 0 0 1px var(--background-modifier-border), 0 6px 18px rgba(0, 0, 0, 0.12);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold);
+  transform: translate(-50%, -50%);
+}
+
+.whiteboard-settings-external-card-preview-card::before {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  box-sizing: border-box;
+  border: var(--whiteboard-settings-external-card-stroke-width, 1px) dashed
+    var(--whiteboard-settings-external-card-stroke-color, var(--interactive-accent));
+  border-radius: 14px;
+  pointer-events: none;
 }
 
 .whiteboard-settings-edge-preview-node {
@@ -1067,7 +1106,8 @@ body.whiteboard-active-view .status-bar {
   .whiteboard-settings-canvas-preview,
   .whiteboard-settings-card-preview,
   .whiteboard-settings-edge-preview,
-  .whiteboard-settings-note-link-preview {
+  .whiteboard-settings-note-link-preview,
+  .whiteboard-settings-external-card-preview {
     grid-column: 1;
     grid-row: auto;
   }
@@ -1075,7 +1115,8 @@ body.whiteboard-active-view .status-bar {
   .whiteboard-settings-canvas-preview,
   .whiteboard-settings-card-preview,
   .whiteboard-settings-edge-preview,
-  .whiteboard-settings-note-link-preview {
+  .whiteboard-settings-note-link-preview,
+  .whiteboard-settings-external-card-preview {
     order: -1;
     margin-bottom: 0;
   }
@@ -1475,6 +1516,17 @@ body.whiteboard-active-view .status-bar {
   box-shadow: 0 0 0 1px var(--whiteboard-card-border), 0 8px 24px var(--whiteboard-card-shadow);
   overflow: visible;
   color: var(--whiteboard-card-text-color, var(--text-normal));
+}
+
+.whiteboard-card.is-external-card::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--whiteboard-external-card-offset-world, 5px));
+  box-sizing: border-box;
+  border: var(--whiteboard-external-card-stroke-width-world, 1px) dashed
+    var(--whiteboard-external-card-stroke-color, var(--interactive-accent));
+  border-radius: calc(8px + var(--whiteboard-external-card-offset-world, 5px));
+  pointer-events: none;
 }
 
 .whiteboard-card[data-color="yellow"] {

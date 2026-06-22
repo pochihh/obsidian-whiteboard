@@ -1,4 +1,5 @@
 import { App, Component, Plugin, PluginSettingTab, Setting } from "obsidian";
+import { VIEW_TYPE_WHITEBOARD } from "./types";
 import type {
   AutoIncludeMode,
   EdgeArrowhead,
@@ -43,6 +44,8 @@ const DEFAULT_EDGE_COLOR = "";
 const DEFAULT_NOTE_LINK_COLOR = "";
 const DEFAULT_CARD_FILL_COLOR = "";
 const DEFAULT_CARD_STROKE_COLOR = "";
+const DEFAULT_EXTERNAL_CARD_STROKE_COLOR = "";
+const DEFAULT_EXTERNAL_CARD_STROKE_FALLBACK = "#8b5cf6";
 const SETTINGS_EDGE_PREVIEW_LABEL = "Label";
 const SETTINGS_PREVIEW_WIDTH = 640;
 const SETTINGS_PREVIEW_HEIGHT = 360;
@@ -55,6 +58,7 @@ const SETTINGS_EDGE_PREVIEW_LABEL_POINT = { x: 325, y: 180 };
 const SHARED_STROKE_WIDTH_OPTIONS = [0.5, 1, 2, 4];
 const EDGE_STROKE_WIDTH_OPTIONS = [0.5, 1, 2, 4];
 const NOTE_LINK_STROKE_WIDTH_OPTIONS = [0.75, 1.5, 2.5, 4];
+const EXTERNAL_CARD_STROKE_WIDTH_OPTIONS = [0.5, 1, 2, 4];
 
 const STROKE_STYLE_OPTIONS: Array<ChoiceOption<StrokeTypeOption>> = [
   { label: "None", value: "none" },
@@ -174,6 +178,16 @@ const NOTE_LINK_COLOR_OPTIONS: ColorPresetOption[] = [
   { label: "Red", value: "#ef4444", swatch: "#ef4444" }
 ];
 
+const EXTERNAL_CARD_COLOR_OPTIONS: ColorPresetOption[] = [
+  { label: "Theme", value: null, swatch: "var(--interactive-accent)" },
+  { label: "Gray", value: "#7c8794", swatch: "#7c8794" },
+  { label: "Slate", value: "#64748b", swatch: "#64748b" },
+  { label: "Blue", value: "#60a5fa", swatch: "#60a5fa" },
+  { label: "Teal", value: "#2dd4bf", swatch: "#2dd4bf" },
+  { label: "Violet", value: "#8b5cf6", swatch: "#8b5cf6" },
+  { label: "Red", value: "#ef4444", swatch: "#ef4444" }
+];
+
 const CANVAS_PRESETS: CanvasPreset[] = [
   {
     label: "Theme",
@@ -266,7 +280,9 @@ export const DEFAULT_SETTINGS: WhiteboardPluginSettings = {
   mentionEdgesEnabled: false,
   defaultNoteLinkColor: DEFAULT_NOTE_LINK_COLOR,
   defaultNoteLinkStrokeWidth: 1.5,
-  defaultNoteLinkStrokeStyle: "solid"
+  defaultNoteLinkStrokeStyle: "solid",
+  externalCardStrokeColor: DEFAULT_EXTERNAL_CARD_STROKE_COLOR,
+  externalCardStrokeWidth: 1
 };
 
 type SettingsHost = Plugin & {
@@ -309,6 +325,7 @@ export class WhiteboardSettingTab extends PluginSettingTab {
     this.renderCardDefaults(scope, defaultsGrid, save, refreshers);
     this.renderEdgeDefaults(scope, defaultsGrid, save, refreshers);
     this.renderNoteLinkDefaults(scope, defaultsGrid, save, refreshers);
+    this.renderExternalCardDefaults(scope, defaultsGrid, save, refreshers);
 
     new Setting(containerEl).setName("Files").setHeading();
     new Setting(containerEl)
@@ -786,6 +803,70 @@ export class WhiteboardSettingTab extends PluginSettingTab {
       preview.toggleClass("is-disabled", !settings.mentionEdgesEnabled);
     });
     refreshers[refreshers.length - 1]();
+  }
+
+  private renderExternalCardDefaults(
+    scope: Component,
+    parent: HTMLElement,
+    save: () => Promise<void>,
+    refreshers: Array<() => void>
+  ): void {
+    const panel = this.createDefaultsPanel(
+      parent,
+      "External cards",
+      "Marks cards and whiteboards whose source is outside the current whiteboard folder."
+    );
+    const preview = panel.createDiv({ cls: "whiteboard-settings-external-card-preview whiteboard-settings-preview-canvas-surface" });
+    const card = preview.createDiv({ cls: "whiteboard-settings-external-card-preview-card" });
+    card.createSpan({ text: "External card" });
+    const controls = panel.createDiv({ cls: "whiteboard-settings-panel-controls" });
+    const saveExternalCardSettings = async () => {
+      await save();
+      this.refreshOpenWhiteboardExternalCardMarkers();
+    };
+    this.renderColorControl(
+      scope,
+      controls,
+      "Stroke",
+      () => this.host.settings.externalCardStrokeColor,
+      DEFAULT_EXTERNAL_CARD_STROKE_FALLBACK,
+      EXTERNAL_CARD_COLOR_OPTIONS,
+      async (value) => {
+        this.host.settings.externalCardStrokeColor = value ?? "";
+        await saveExternalCardSettings();
+      }
+    );
+    this.renderStrokeWidthControl(
+      scope,
+      controls,
+      "Stroke width",
+      EXTERNAL_CARD_STROKE_WIDTH_OPTIONS,
+      () => this.host.settings.externalCardStrokeWidth,
+      async (value) => {
+        this.host.settings.externalCardStrokeWidth = value;
+        await saveExternalCardSettings();
+      }
+    );
+
+    refreshers.push(() => {
+      const settings = this.host.settings;
+      this.applySettingsCanvasPreview(preview);
+      preview.style.setProperty(
+        "--whiteboard-settings-external-card-stroke-color",
+        settings.externalCardStrokeColor || "var(--interactive-accent)"
+      );
+      preview.style.setProperty("--whiteboard-settings-external-card-stroke-width", `${settings.externalCardStrokeWidth}px`);
+    });
+    refreshers[refreshers.length - 1]();
+  }
+
+  private refreshOpenWhiteboardExternalCardMarkers(): void {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_WHITEBOARD)) {
+      const view = leaf.view;
+      if (canRefreshExternalCardMarkers(view)) {
+        view.refreshExternalCardMarkers();
+      }
+    }
   }
 
   private applySettingsCanvasPreview(preview: HTMLElement): void {
@@ -1316,6 +1397,14 @@ function applySettingsPreviewStrokeStyle(path: SVGPathElement, style: StrokeStyl
   }
   path.removeAttribute("stroke-dasharray");
   path.removeAttribute("stroke-linecap");
+}
+
+interface ExternalCardMarkerRefreshView {
+  refreshExternalCardMarkers(): void;
+}
+
+function canRefreshExternalCardMarkers(view: unknown): view is ExternalCardMarkerRefreshView {
+  return typeof (view as { refreshExternalCardMarkers?: unknown }).refreshExternalCardMarkers === "function";
 }
 
 function valuesEqual<T>(left: T, right: T): boolean {

@@ -67,6 +67,9 @@ function around1(obj, method, createWrapper) {
 // src/settings.ts
 var import_obsidian = require("obsidian");
 
+// src/types.ts
+var VIEW_TYPE_WHITEBOARD = "whiteboard-view";
+
 // src/features/whiteboard/edge-label.ts
 var EDGE_LABEL_FONT_SIZE_BY_SIZE = {
   small: 13,
@@ -312,6 +315,8 @@ var DEFAULT_EDGE_COLOR = "";
 var DEFAULT_NOTE_LINK_COLOR = "";
 var DEFAULT_CARD_FILL_COLOR = "";
 var DEFAULT_CARD_STROKE_COLOR = "";
+var DEFAULT_EXTERNAL_CARD_STROKE_COLOR = "";
+var DEFAULT_EXTERNAL_CARD_STROKE_FALLBACK = "#8b5cf6";
 var SETTINGS_EDGE_PREVIEW_LABEL = "Label";
 var SETTINGS_PREVIEW_WIDTH = 640;
 var SETTINGS_PREVIEW_HEIGHT = 360;
@@ -323,6 +328,7 @@ var SETTINGS_EDGE_PREVIEW_LABEL_POINT = { x: 325, y: 180 };
 var SHARED_STROKE_WIDTH_OPTIONS = [0.5, 1, 2, 4];
 var EDGE_STROKE_WIDTH_OPTIONS = [0.5, 1, 2, 4];
 var NOTE_LINK_STROKE_WIDTH_OPTIONS = [0.75, 1.5, 2.5, 4];
+var EXTERNAL_CARD_STROKE_WIDTH_OPTIONS = [0.5, 1, 2, 4];
 var STROKE_STYLE_OPTIONS = [
   { label: "None", value: "none" },
   { label: "Solid", value: "solid" },
@@ -426,6 +432,15 @@ var NOTE_LINK_COLOR_OPTIONS = [
   { label: "Violet", value: "#8b5cf6", swatch: "#8b5cf6" },
   { label: "Red", value: "#ef4444", swatch: "#ef4444" }
 ];
+var EXTERNAL_CARD_COLOR_OPTIONS = [
+  { label: "Theme", value: null, swatch: "var(--interactive-accent)" },
+  { label: "Gray", value: "#7c8794", swatch: "#7c8794" },
+  { label: "Slate", value: "#64748b", swatch: "#64748b" },
+  { label: "Blue", value: "#60a5fa", swatch: "#60a5fa" },
+  { label: "Teal", value: "#2dd4bf", swatch: "#2dd4bf" },
+  { label: "Violet", value: "#8b5cf6", swatch: "#8b5cf6" },
+  { label: "Red", value: "#ef4444", swatch: "#ef4444" }
+];
 var CANVAS_PRESETS = [
   {
     label: "Theme",
@@ -517,7 +532,9 @@ var DEFAULT_SETTINGS = {
   mentionEdgesEnabled: false,
   defaultNoteLinkColor: DEFAULT_NOTE_LINK_COLOR,
   defaultNoteLinkStrokeWidth: 1.5,
-  defaultNoteLinkStrokeStyle: "solid"
+  defaultNoteLinkStrokeStyle: "solid",
+  externalCardStrokeColor: DEFAULT_EXTERNAL_CARD_STROKE_COLOR,
+  externalCardStrokeWidth: 1
 };
 var WhiteboardSettingTab = class extends import_obsidian.PluginSettingTab {
   constructor(app, host) {
@@ -549,6 +566,7 @@ var WhiteboardSettingTab = class extends import_obsidian.PluginSettingTab {
     this.renderCardDefaults(scope, defaultsGrid, save, refreshers);
     this.renderEdgeDefaults(scope, defaultsGrid, save, refreshers);
     this.renderNoteLinkDefaults(scope, defaultsGrid, save, refreshers);
+    this.renderExternalCardDefaults(scope, defaultsGrid, save, refreshers);
     new import_obsidian.Setting(containerEl).setName("Files").setHeading();
     new import_obsidian.Setting(containerEl).setName("Default filename mode").setDesc("Choose how new folder whiteboards are named.").addDropdown((dropdown) => {
       dropdown.addOption("folder-name", "Folder name").addOption("fixed", "Fixed name").setValue(this.host.settings.defaultWhiteboardFilenameMode).onChange(async (value) => {
@@ -940,6 +958,62 @@ var WhiteboardSettingTab = class extends import_obsidian.PluginSettingTab {
       preview.toggleClass("is-disabled", !settings.mentionEdgesEnabled);
     });
     refreshers[refreshers.length - 1]();
+  }
+  renderExternalCardDefaults(scope, parent, save, refreshers) {
+    const panel = this.createDefaultsPanel(
+      parent,
+      "External cards",
+      "Marks cards and whiteboards whose source is outside the current whiteboard folder."
+    );
+    const preview = panel.createDiv({ cls: "whiteboard-settings-external-card-preview whiteboard-settings-preview-canvas-surface" });
+    const card = preview.createDiv({ cls: "whiteboard-settings-external-card-preview-card" });
+    card.createSpan({ text: "External card" });
+    const controls = panel.createDiv({ cls: "whiteboard-settings-panel-controls" });
+    const saveExternalCardSettings = async () => {
+      await save();
+      this.refreshOpenWhiteboardExternalCardMarkers();
+    };
+    this.renderColorControl(
+      scope,
+      controls,
+      "Stroke",
+      () => this.host.settings.externalCardStrokeColor,
+      DEFAULT_EXTERNAL_CARD_STROKE_FALLBACK,
+      EXTERNAL_CARD_COLOR_OPTIONS,
+      async (value) => {
+        this.host.settings.externalCardStrokeColor = value != null ? value : "";
+        await saveExternalCardSettings();
+      }
+    );
+    this.renderStrokeWidthControl(
+      scope,
+      controls,
+      "Stroke width",
+      EXTERNAL_CARD_STROKE_WIDTH_OPTIONS,
+      () => this.host.settings.externalCardStrokeWidth,
+      async (value) => {
+        this.host.settings.externalCardStrokeWidth = value;
+        await saveExternalCardSettings();
+      }
+    );
+    refreshers.push(() => {
+      const settings = this.host.settings;
+      this.applySettingsCanvasPreview(preview);
+      preview.style.setProperty(
+        "--whiteboard-settings-external-card-stroke-color",
+        settings.externalCardStrokeColor || "var(--interactive-accent)"
+      );
+      preview.style.setProperty("--whiteboard-settings-external-card-stroke-width", `${settings.externalCardStrokeWidth}px`);
+    });
+    refreshers[refreshers.length - 1]();
+  }
+  refreshOpenWhiteboardExternalCardMarkers() {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_WHITEBOARD)) {
+      const view = leaf.view;
+      if (canRefreshExternalCardMarkers(view)) {
+        view.refreshExternalCardMarkers();
+      }
+    }
   }
   applySettingsCanvasPreview(preview) {
     const settings = this.host.settings;
@@ -1373,6 +1447,9 @@ function applySettingsPreviewStrokeStyle(path, style, strokeWidth) {
   path.removeAttribute("stroke-dasharray");
   path.removeAttribute("stroke-linecap");
 }
+function canRefreshExternalCardMarkers(view) {
+  return typeof view.refreshExternalCardMarkers === "function";
+}
 function valuesEqual(left, right) {
   if (typeof left === "number" && typeof right === "number") {
     return numbersEqual(left, right);
@@ -1400,9 +1477,6 @@ function strokeWidthLabel(width) {
 function clampNumber(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
-
-// src/types.ts
-var VIEW_TYPE_WHITEBOARD = "whiteboard-view";
 
 // src/features/whiteboard/view.ts
 var import_obsidian8 = require("obsidian");
@@ -3342,6 +3416,24 @@ var WhiteboardView = class extends import_obsidian8.FileView {
       }
     }
     return null;
+  }
+  isExternalCard(card) {
+    var _a;
+    if (!this.model || !card.path) {
+      return false;
+    }
+    if (parentPath(card.path) === this.model.folderPath) {
+      return false;
+    }
+    if (card.type !== "whiteboard" || !isWhiteboardPath(card.path)) {
+      return true;
+    }
+    const whiteboardFolderPath = parentPath(card.path);
+    if (parentPath(whiteboardFolderPath) !== this.model.folderPath) {
+      return true;
+    }
+    const whiteboardFolder = getFolder(this.app, whiteboardFolderPath);
+    return !whiteboardFolder || ((_a = this.defaultWhiteboardFileForFolder(whiteboardFolder)) == null ? void 0 : _a.path) !== card.path;
   }
   async toggleAutoIncludeCurrentFolder() {
     if (!this.model) {
@@ -7848,6 +7940,10 @@ var WhiteboardView = class extends import_obsidian8.FileView {
     this.stageEl.style.setProperty("--whiteboard-pan-x", `${viewport.x}px`);
     this.stageEl.style.setProperty("--whiteboard-pan-y", `${viewport.y}px`);
     this.stageEl.style.setProperty("--whiteboard-zoom", String(viewport.zoom));
+    const inverseZoom = 1 / this.viewportZoom();
+    const externalStrokeWidth = Math.max(0.5, Math.min(8, this.plugin.settings.externalCardStrokeWidth || 1));
+    this.stageEl.style.setProperty("--whiteboard-external-card-offset-world", `${5 * inverseZoom}px`);
+    this.stageEl.style.setProperty("--whiteboard-external-card-stroke-width-world", `${externalStrokeWidth * inverseZoom}px`);
     const settings = this.model.settings;
     const smallGridSize = Math.max(1, settings.gridSize * viewport.zoom);
     const largeGridSize = Math.max(1, settings.gridSize * settings.gridMajorEvery * viewport.zoom);
@@ -7882,6 +7978,18 @@ var WhiteboardView = class extends import_obsidian8.FileView {
     this.updateEdgeOverlayPositions();
     this.updateEdgeToolboxPosition();
     this.updateToolbarControls();
+  }
+  refreshExternalCardMarkers() {
+    this.applyViewport();
+    if (!this.model) {
+      return;
+    }
+    for (const card of this.model.cards) {
+      const element = this.cardElements.get(card.id);
+      if (element) {
+        this.applyExternalCardMarker(card, element);
+      }
+    }
   }
   applyEdgeViewport() {
     if (!this.edgeSvgEl || !this.viewportEl || !this.model) {
@@ -7922,6 +8030,7 @@ var WhiteboardView = class extends import_obsidian8.FileView {
     element.style.setProperty("--whiteboard-card-width", `${size.width}px`);
     element.style.setProperty("--whiteboard-card-height", `${size.height}px`);
     element.style.setProperty("--whiteboard-card-z", String(card.z));
+    this.applyExternalCardMarker(card, element);
     element.setAttr("data-color", this.resolveCardColor(card));
     const strokeWidth = this.resolveCardStrokeWidth(card);
     const fillColor = this.resolveCardFillColor(card);
@@ -7940,6 +8049,17 @@ var WhiteboardView = class extends import_obsidian8.FileView {
       element.style.removeProperty("--whiteboard-card-stroke-color");
       element.style.removeProperty("--whiteboard-card-stroke-style");
     }
+  }
+  applyExternalCardMarker(card, element) {
+    const isExternal = this.isExternalCard(card);
+    element.toggleClass("is-external-card", isExternal);
+    if (!isExternal) {
+      element.style.removeProperty("--whiteboard-external-card-stroke-color");
+      element.style.removeProperty("--whiteboard-external-card-stroke-width");
+      return;
+    }
+    const color = this.plugin.settings.externalCardStrokeColor.trim() || "var(--interactive-accent)";
+    element.style.setProperty("--whiteboard-external-card-stroke-color", color);
   }
   resolveCardSize(card) {
     var _a;

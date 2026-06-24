@@ -44,6 +44,7 @@ import {
   EDGE_LABEL_PADDING_X,
   EDGE_LABEL_PADDING_Y,
   edgeLabelFontSize,
+  edgeLabelDisplayText,
   edgeLabelLayout
 } from "./edge-label";
 import { parseNoteDocument, replaceFirstHeading, serializeNoteDocument } from "./markdown";
@@ -4085,7 +4086,7 @@ export class WhiteboardView extends FileView {
     });
     button.toggleClass("is-empty", !visibleLabel);
     button.toggleClass("is-selected", isSelected);
-    button.setText(visibleLabel);
+    button.setText(edgeLabelDisplayText(visibleLabel, labelSize));
     button.style.setProperty("--whiteboard-edge-label-color", labelColor);
     this.applyEdgeLabelElementLayout(button, visibleLabel, labelSize);
     this.positionEdgeOverlay(button, point);

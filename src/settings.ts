@@ -8,7 +8,13 @@ import type {
   StrokeStyle,
   WhiteboardPluginSettings
 } from "./types";
-import { EDGE_LABEL_LINE_HEIGHT, EDGE_LABEL_MASK_RADIUS, edgeLabelFontSize, edgeLabelLayout } from "./features/whiteboard/edge-label";
+import {
+  EDGE_LABEL_LINE_HEIGHT,
+  EDGE_LABEL_MASK_RADIUS,
+  edgeLabelDisplayText,
+  edgeLabelFontSize,
+  edgeLabelLayout
+} from "./features/whiteboard/edge-label";
 import { renderArrowheadPicker, type EdgeEndpoint } from "./features/whiteboard/arrowhead-control";
 
 type GridUiStyle = "none" | "grid" | "dot";
@@ -965,6 +971,7 @@ export class WhiteboardSettingTab extends PluginSettingTab {
 
   private applySettingsEdgeLabelPreview(label: HTMLElement, cutout: SVGRectElement, labelSize: EdgeLabelSize): void {
     const size = edgeLabelLayout(SETTINGS_EDGE_PREVIEW_LABEL, labelSize);
+    label.setText(edgeLabelDisplayText(SETTINGS_EDGE_PREVIEW_LABEL, labelSize));
     label.style.setProperty("--whiteboard-edge-overlay-x", `${(SETTINGS_EDGE_PREVIEW_LABEL_POINT.x / SETTINGS_PREVIEW_WIDTH) * 100}%`);
     label.style.setProperty("--whiteboard-edge-overlay-y", `${(SETTINGS_EDGE_PREVIEW_LABEL_POINT.y / SETTINGS_PREVIEW_HEIGHT) * 100}%`);
     label.style.setProperty("--whiteboard-edge-label-width", `${size.width}px`);

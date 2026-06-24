@@ -19,23 +19,40 @@ export const EDGE_LABEL_MIN_HEIGHT = 18;
 export const EDGE_LABEL_MASK_RADIUS = 4;
 
 export function edgeLabelLayout(label: string, labelSize: EdgeLabelSize): Size {
-  const text = label.trim().replace(/\s+/g, " ");
+  const text = normalizeEdgeLabelText(label);
   const fontSize = edgeLabelFontSize(labelSize);
   if (!text) {
     return { width: EDGE_LABEL_MIN_WIDTH, height: EDGE_LABEL_MIN_HEIGHT };
   }
 
-  const maxContentWidth = EDGE_LABEL_MAX_WIDTH - EDGE_LABEL_PADDING_X * 2;
-  const lines = wrapEdgeLabelText(text, maxContentWidth, fontSize);
+  const lines = edgeLabelLines(text, labelSize);
   const longestLine = Math.max(...lines.map((line) => edgeLabelTextWidth(line, fontSize)));
+  const measuredWidth = longestLine + edgeLabelWidthBuffer(fontSize) + EDGE_LABEL_PADDING_X * 2;
   return {
-    width: Math.min(EDGE_LABEL_MAX_WIDTH, Math.max(EDGE_LABEL_MIN_WIDTH, longestLine + EDGE_LABEL_PADDING_X * 2)),
+    width: Math.min(EDGE_LABEL_MAX_WIDTH, Math.max(EDGE_LABEL_MIN_WIDTH, measuredWidth)),
     height: Math.max(EDGE_LABEL_MIN_HEIGHT, lines.length * fontSize * EDGE_LABEL_LINE_HEIGHT + EDGE_LABEL_PADDING_Y * 2)
   };
 }
 
+export function edgeLabelDisplayText(label: string, labelSize: EdgeLabelSize): string {
+  return edgeLabelLines(label, labelSize).join("\n");
+}
+
+export function edgeLabelLines(label: string, labelSize: EdgeLabelSize): string[] {
+  const text = normalizeEdgeLabelText(label);
+  if (!text) {
+    return [];
+  }
+  const fontSize = edgeLabelFontSize(labelSize);
+  return wrapEdgeLabelText(text, EDGE_LABEL_MAX_WIDTH - EDGE_LABEL_PADDING_X * 2 - edgeLabelWidthBuffer(fontSize), fontSize);
+}
+
 export function edgeLabelFontSize(labelSize: EdgeLabelSize): number {
   return EDGE_LABEL_FONT_SIZE_BY_SIZE[labelSize];
+}
+
+function normalizeEdgeLabelText(label: string): string {
+  return label.trim().replace(/\s+/g, " ");
 }
 
 function wrapEdgeLabelText(text: string, maxContentWidth: number, fontSize: number): string[] {
@@ -86,18 +103,31 @@ function edgeLabelTextWidth(text: string, fontSize: number): number {
   return Array.from(text).reduce((width, char) => width + edgeLabelCharWidth(char, fontSize), 0);
 }
 
+function edgeLabelWidthBuffer(fontSize: number): number {
+  return Math.max(4, fontSize * 0.38);
+}
+
 function edgeLabelCharWidth(char: string, fontSize: number): number {
   if (/\s/.test(char)) {
-    return fontSize * 0.33;
+    return fontSize * 0.32;
   }
   if (/[\u3400-\u9fff]/.test(char)) {
     return fontSize;
   }
-  if (/[A-Z0-9]/.test(char)) {
-    return fontSize * 0.65;
+  if (/[MW]/.test(char)) {
+    return fontSize * 0.88;
+  }
+  if (/[A-Z]/.test(char)) {
+    return fontSize * 0.72;
+  }
+  if (/[0-9]/.test(char)) {
+    return fontSize * 0.62;
+  }
+  if (/[mw]/.test(char)) {
+    return fontSize * 0.78;
   }
   if (/[.,:;|!'"`]/.test(char)) {
     return fontSize * 0.33;
   }
-  return fontSize * 0.6;
+  return fontSize * 0.56;
 }

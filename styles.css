@@ -1319,8 +1319,9 @@ body.whiteboard-active-view .status-bar {
   line-height: var(--whiteboard-edge-label-line-height, 1.1);
   box-shadow: none !important;
   text-align: center;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 
 .whiteboard-edge-label-control:hover,
@@ -1359,6 +1360,7 @@ body.whiteboard-active-view .status-bar {
   border-bottom: 0 !important;
   color: var(--whiteboard-edge-label-color, var(--text-normal));
   caret-color: var(--whiteboard-edge-label-color, var(--text-normal));
+  overflow-wrap: break-word;
 }
 
 .whiteboard-edge-toolbox {
